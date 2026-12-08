@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deck Presenter</title>
+<link rel="stylesheet" href="presenter.css">
+</head>
+<body>
+<div id="app" class="app">
+
+  <header class="bar">
+    <span class="brand">Presenter</span>
+    <span id="deckName" class="deck-name">No deck loaded</span>
+    <button id="btnSwitch" class="btn" title="Choose another deck from this folder" hidden>Switch deck</button>
+    <button id="btnOpen" class="btn">Open deck</button>
+    <div class="grow"></div>
+    <span id="blackPill" class="pill pill-white" hidden>Audience screen is black · press B</span>
+    <span id="clock" class="mono dim clock"></span>
+    <div class="timer">
+      <span id="timer" class="mono timer-val">00:00</span>
+      <span id="remain" class="mono remain" hidden></span>
+      <button id="btnTimer" class="btn btn-2">Start</button>
+      <button id="btnTimerReset" class="btn btn-ghost">Reset</button>
+      <button id="btnTarget" class="btn btn-ghost" title="Set the length of the talk to count down">Length</button>
+      <div id="targetMenu" class="menu" hidden></div>
+    </div>
+    <span id="pos" class="pos">–</span>
+    <div class="aud">
+      <button id="btnAudience" class="btn btn-primary">Open audience window</button>
+      <button id="btnAudienceClose" class="btn btn-ghost" title="Close the audience window" hidden>Close</button>
+    </div>
+  </header>
+
+  <main id="main" class="main">
+    <section class="cur-col">
+      <div class="label-row">
+        <span class="eyebrow">CURRENT</span>
+        <span id="curLabel" class="cur-label"></span>
+      </div>
+      <div class="stage-wrap">
+        <div id="curBox" class="stage">
+          <iframe id="cur" title="Current slide" allow="autoplay; fullscreen"></iframe>
+        </div>
+      </div>
+      <div class="row">
+        <button id="btnPrev" class="btn btn-lg">Previous</button>
+        <button id="btnNext" class="btn btn-lg">Next</button>
+        <button id="btnReplay" class="btn btn-lg btn-ghost stage-only">Replay animation</button>
+        <button id="btnPointer" class="btn btn-lg btn-ghost stage-only" title="Show a pointer dot on the audience screen where you point on the current slide (L)">Pointer</button>
+        <div class="grow"></div>
+        <span id="editHint" class="hint ellipsis" hidden>Click any text on the slide to change it · Enter or Esc when done</span>
+        <button id="btnEdit" class="btn btn-lg stage-only" title="Change the wording on this slide">Edit text</button>
+      </div>
+    </section>
+
+    <div id="colHandle" class="handle-col" title="Drag to make the notes wider or narrower"><i></i></div>
+
+    <section id="side" class="side-col">
+      <div id="nextHead" class="label-row label-row-center stage-only">
+        <span class="eyebrow">NEXT</span>
+        <button id="btnNextToggle" class="btn-mini" title="Show or hide the next-slide preview">Hide</button>
+      </div>
+      <div id="nextBox" class="stage next-stage stage-only">
+        <iframe id="nxt" title="Next slide" tabindex="-1"></iframe>
+        <div id="endCard" class="end-card" hidden>End of deck</div>
+      </div>
+      <div id="rowHandle" class="handle-row stage-only" title="Drag to resize the next slide and the notes"><i></i></div>
+      <div class="label-row label-row-center">
+        <span class="eyebrow">NOTES</span>
+        <div class="row-tight">
+          <button id="btnSmaller" class="btn btn-sq">A-</button>
+          <button id="btnBigger" class="btn btn-sq btn-sq-big">A+</button>
+        </div>
+      </div>
+      <div id="notes" class="notes"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="foot-row">
+      <span class="eyebrow">ALL SLIDES</span>
+      <span id="pillOrder" class="pill pill-red" hidden>Custom order</span>
+      <span id="pillEdits" class="pill pill-amber" hidden></span>
+      <span class="ellipsis">Click a slide to show it · ← → to step · drag a slide, or Shift + ← →, to reorder · B blacks out the audience</span>
+      <div class="grow"></div>
+      <span id="notice" class="notice ellipsis" hidden></span>
+      <button id="btnEarlier" class="btn" title="Move the current slide one place earlier (Shift + ←)">Move earlier</button>
+      <button id="btnLater" class="btn" title="Move the current slide one place later (Shift + →)">Move later</button>
+      <button id="btnHide" class="btn" title="Hidden slides are skipped when you step through the deck. Click one in the strip to show it.">Hide slide</button>
+      <button id="btnResetOrder" class="btn btn-ghost" title="Go back to the order in the deck file" hidden>Reset order</button>
+      <button id="btnResetText" class="btn btn-ghost" title="Go back to the text in the deck file" hidden>Reset text</button>
+      <button id="btnSaveCopy" class="btn btn-ghost" title="Write the changes into a new file next to the deck" hidden>Save copy…</button>
+      <button id="btnSave" class="btn btn-save" title="Write your order, hidden slides, text and notes changes into the deck file" hidden>Save</button>
+    </div>
+    <div id="strip" class="strip"></div>
+  </footer>
+
+  <div id="drop" class="drop">
+    <div id="dropCard" class="drop-card">
+      <span class="drop-title">Drop a deck to present it</span>
+      <span id="dropText" class="drop-text"></span>
+      <button id="btnOpenFile" class="btn btn-primary btn-lg">Choose deck…</button>
+      <span id="dropError" class="drop-error" hidden></span>
+      <span id="dropLoading" class="drop-loading" hidden></span>
+      <div id="recent" class="recent" hidden></div>
+    </div>
+  </div>
+
+  <div id="picker" class="drop picker" hidden>
+    <div class="drop-card picker-card">
+      <div class="picker-head">
+        <div class="picker-titles">
+          <span class="drop-title">Choose a deck</span>
+          <span id="pickerFolder" class="picker-folder"></span>
+        </div>
+        <button id="btnPickerClose" class="btn btn-ghost" hidden>Cancel</button>
+      </div>
+      <div id="pickerList" class="picker-list"></div>
+    </div>
+  </div>
+
+  <div id="jump" class="jump" hidden></div>
+  <div id="shield" class="shield" hidden></div>
+  <input id="file" type="file" accept=".html,.htm,text/html" hidden>
+</div>
+<script src="presenter.js"></script>
+</body>
+</html>

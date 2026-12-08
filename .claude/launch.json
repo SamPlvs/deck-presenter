@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "presenter-sample",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/dev-server.mjs", "examples/sample-deck", "--port", "5178"],
+      "port": 5178
+    }
+  ]
+}

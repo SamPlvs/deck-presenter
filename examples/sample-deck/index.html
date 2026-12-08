@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sample deck</title>
+<!--
+  A small deck in the <deck-stage> format, exported as a folder: the image and the video
+  live in media/ next to this file. Open the folder in Deck Presenter to try it.
+-->
+<style>
+  :root { --ink: #F4F4F6; --muted: #A8A8B3; --accent: #E9311A; --bg: #18181C; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
+  deck-stage { position: fixed; inset: 0; display: block; background: var(--bg); overflow: hidden; }
+  deck-stage > section {
+    position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; box-sizing: border-box;
+    transform: translate(-50%, -50%) scale(var(--deck-scale, 1));
+    visibility: hidden; opacity: 0; pointer-events: none;
+    color: var(--ink); padding: 120px 140px; display: flex; flex-direction: column; gap: 48px;
+  }
+  deck-stage > section[data-deck-active] { visibility: visible; opacity: 1; pointer-events: auto; }
+  .eyebrow { font-size: 26px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  .title { font-size: 120px; line-height: 1.05; font-weight: 800; letter-spacing: -3px; margin: 0; }
+  .lede { font-size: 44px; line-height: 1.35; color: var(--muted); margin: 0; max-width: 1400px; }
+  h2 { font-size: 72px; margin: 0; letter-spacing: -1.5px; }
+  .media { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 520px; gap: 64px; align-items: center; }
+  .media img, .media video { width: 100%; border-radius: 16px; display: block; background: #000; }
+  .caption { font-size: 32px; line-height: 1.4; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-top: auto; }
+  .card { background: #232329; border-radius: 16px; padding: 40px; }
+  .card b { display: block; font-size: 88px; color: var(--ink); letter-spacing: -2px; }
+  .card span { font-size: 28px; color: var(--muted); }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-deck-active] .rise { animation: rise .7s cubic-bezier(.16, 1, .3, 1) both; }
+    [data-deck-active] .rise:nth-child(2) { animation-delay: .12s; }
+    [data-deck-active] .rise:nth-child(3) { animation-delay: .24s; }
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<deck-stage width="1920" height="1080">
+  <section data-label="Title" data-speaker-notes="Welcome. This sample shows a deck exported as a folder: the image and the video on the next slides are separate files in media/.">
+    <span class="eyebrow">Deck Presenter</span>
+    <h1 class="title">A sample deck<br>with real media</h1>
+    <p class="lede">Images and video sit in a folder next to the deck, the way decks with large media are exported.</p>
+  </section>
+
+  <section data-label="Image" data-speaker-notes="This image is media/orbit.jpg, loaded by a relative path.">
+    <h2>An image from the folder</h2>
+    <div class="media">
+      <img src="media/orbit.jpg" alt="An orbit diagram">
+      <p class="caption">Loaded from <code>media/orbit.jpg</code>. Thumbnails and every window load it from the same place.</p>
+    </div>
+  </section>
+
+  <section data-label="Video" data-speaker-notes="The video autoplays when this slide comes up. Play, pause and seek it on the presenter's copy and the audience screen follows.">
+    <h2>A video from the folder</h2>
+    <div class="media">
+      <video src="media/orbit.mp4" poster="media/orbit.jpg" autoplay loop muted playsinline controls></video>
+      <p class="caption">Plays from <code>media/orbit.mp4</code>, with seeking.</p>
+    </div>
+  </section>
+
+  <section data-label="Backup numbers" data-deck-skip data-speaker-notes="A hidden slide: skipped when stepping, still reachable from the strip.">
+    <h2>Backup slide</h2>
+    <p class="lede">Hidden slides are passed over with the arrow keys. Click one in the strip to show it.</p>
+  </section>
+
+  <section data-label="Numbers" data-speaker-notes="Class-based styling and staggered entrance animations, to check thumbnails and replay.">
+    <h2>Three numbers</h2>
+    <div class="grid">
+      <div class="card rise"><b>3</b><span>windows in sync</span></div>
+      <div class="card rise"><b>0</b><span>changes to the deck file until you save</span></div>
+      <div class="card rise"><b>1</b><span>folder to share</span></div>
+    </div>
+  </section>
+
+  <section data-label="Close" data-speaker-notes="Thanks. Questions.">
+    <span class="eyebrow">Thank you</span>
+    <h1 class="title">Questions?</h1>
+  </section>
+</deck-stage>
+
+<script>
+// A minimal <deck-stage>: the same element API Claude decks use (goTo, next, prev, index,
+// length and a 'slidechange' event), so the presenter can drive it.
+(() => {
+  class DeckStage extends HTMLElement {
+    connectedCallback() {
+      this._index = -1;
+      this._fit = () => {
+        const w = +this.getAttribute('width') || 1920, h = +this.getAttribute('height') || 1080;
+        this.style.setProperty('--deck-scale', Math.min(innerWidth / w, innerHeight / h));
+      };
+      addEventListener('resize', this._fit); this._fit();
+      const start = () => { const n = parseInt((location.hash || '').slice(1), 10); this._go(n ? n - 1 : 0, 'init'); };
+      if (this.querySelector('section')) start(); else document.addEventListener('DOMContentLoaded', start);
+    }
+    get slides() { return [...this.children].filter(el => el.tagName === 'SECTION'); }
+    get index() { return this._index; }
+    get length() { return this.slides.length; }
+    _go(i, reason) {
+      const s = this.slides; if (!s.length) return;
+      i = Math.max(0, Math.min(s.length - 1, i));
+      const prev = this._index; if (i === prev) return;
+      s.forEach((el, k) => k === i ? el.setAttribute('data-deck-active', '') : el.removeAttribute('data-deck-active'));
+      this._index = i;
+      this.dispatchEvent(new CustomEvent('slidechange', { bubbles: true, composed: true,
+        detail: { index: i, previousIndex: prev, total: s.length, slide: s[i], reason } }));
+    }
+    _step(d, reason) {
+      const s = this.slides; let i = this._index + d;
+      while (i >= 0 && i < s.length && s[i].hasAttribute('data-deck-skip')) i += d;
+      if (i >= 0 && i < s.length) this._go(i, reason);
+    }
+    goTo(i) { this._go(i, 'api'); }
+    next() { this._step(1, 'api'); }
+    prev() { this._step(-1, 'api'); }
+  }
+  customElements.define('deck-stage', DeckStage);
+  const stage = document.querySelector('deck-stage');
+  addEventListener('keydown', e => {
+    if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); stage._step(1, 'keyboard'); }
+    else if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); stage._step(-1, 'keyboard'); }
+  });
+  stage.addEventListener('click', e => { if (!e.target.closest('video')) stage._step(e.clientX < innerWidth / 3 ? -1 : 1, 'click'); });
+})();
+</script>
+</body>
+</html>
