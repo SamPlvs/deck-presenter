@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,height=device-height,initial-scale=1.0">
+<title>Compiler night school</title>
+<!--
+  Regression fixture for Deck Presenter: a deck shaped like Marp's HTML export with the bespoke
+  template (README.md in this folder). Each slide is an <svg data-marpit-svg viewBox="0 0 1280 720">
+  holding a <foreignObject> with the <section>; the shown svg has class bespoke-marp-active and the
+  others are transparent (not display:none). The place is kept in the URL as #N, counted from 1
+  and written from the first slide on. Speaker notes are div.bespoke-marp-note elements outside
+  the slides, matched by data-index. Written from scratch for testing; it is not Marp's code.
+  In WebKit (Safari, and Deck Presenter's own views) a positioned <section> inside foreignObject
+  is laid out scaled but painted unscaled. Marp's export ships a polyfill for that; the second
+  script below does the same job: in WebKit only, every frame, each section gets
+  transform-origin 0 0 and transform: translate3d(x,y,0) scale(k). So in WebKit the sections
+  carry an inline transform and their getBoundingClientRect() is scaled twice; in Chromium not.
+-->
+<style>
+/* Theme, scoped the way Marpit scopes it */
+div.marpit > svg > foreignObject > section { width: 1280px; height: 720px; box-sizing: border-box; overflow: hidden; position: relative;
+  padding: 70px 90px; background: #FFFDF8; color: #202124; font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif; font-size: 30px;
+  display: flex; flex-direction: column; justify-content: center; gap: 24px; }
+div.marpit > svg > foreignObject > section h1 { font-size: 76px; margin: 0; color: #1A4D8F; }
+div.marpit > svg > foreignObject > section h2 { font-size: 56px; margin: 0; color: #1A4D8F; }
+div.marpit > svg > foreignObject > section p, div.marpit > svg > foreignObject > section li { line-height: 1.5; margin: 0; }
+div.marpit > svg > foreignObject > section ul, div.marpit > svg > foreignObject > section ol { margin: 0; padding-left: 1.2em; }
+div.marpit > svg > foreignObject > section pre { margin: 0; padding: 18px 24px; background: #F1EEE6; border-radius: 10px; font-size: 24px; line-height: 1.4; }
+div.marpit > svg > foreignObject > section img { width: 320px; height: 180px; image-rendering: pixelated; border-radius: 8px; }
+div.marpit > svg > foreignObject > section video { width: 480px; height: 270px; background: #000; border-radius: 8px; }
+div.marpit > svg > foreignObject > section .cols { display: flex; gap: 48px; align-items: center; }
+div.marpit > svg > foreignObject > section[data-marpit-pagination]::after { content: attr(data-marpit-pagination); position: absolute;
+  right: 30px; bottom: 21px; font-size: 22px; color: #8A8F98; }
+/* Bespoke template */
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+.bespoke-marp-parent { position: absolute; inset: 0; overflow: hidden; }
+.bespoke-marp-parent > .marpit > svg { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.bespoke-marp-slide { opacity: 0; pointer-events: none; z-index: -1; transition: opacity .25s; }
+.bespoke-marp-slide.bespoke-marp-active { opacity: 1; pointer-events: auto; z-index: 0; }
+.bespoke-marp-note { display: none; }
+.bespoke-marp-osc { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 1; display: flex; gap: 6px; align-items: center;
+  padding: 6px; border-radius: 8px; background: rgba(0,0,0,.65); color: #fff; font: 14px -apple-system, "Helvetica Neue", sans-serif; transition: opacity .2s; }
+.bespoke-marp-osc button { border: 0; background: transparent; color: inherit; font: inherit; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.bespoke-marp-osc [data-bespoke-marp-osc="page"] { padding: 0 8px; }
+.bespoke-marp-parent.bespoke-marp-inactive { cursor: none; }
+.bespoke-marp-parent.bespoke-marp-inactive > .bespoke-marp-osc { opacity: 0; pointer-events: none; }
+.bespoke-progress-parent { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; z-index: 1; }
+.bespoke-progress-bar { height: 100%; width: 0; background: #1A4D8F; transition: width .2s; }
+</style>
+</head>
+<body data-bespoke-view="">
+<div class="bespoke-marp-parent">
+<div class="bespoke-marp-osc"><button data-bespoke-marp-osc="prev" tabindex="-1" title="Previous slide">Previous slide</button><span data-bespoke-marp-osc="page"></span><button data-bespoke-marp-osc="next" tabindex="-1" title="Next slide">Next slide</button><button data-bespoke-marp-osc="fullscreen" tabindex="-1" title="Toggle fullscreen">Toggle fullscreen</button></div>
+<div class="marpit">
+<svg data-marpit-svg="" viewBox="0 0 1280 720"><foreignObject width="1280" height="720"><section id="1" data-theme="night-school" lang="en" data-paginate="true" data-marpit-pagination="1" data-marpit-pagination-total="5" style="--paginate:true;">
+<svg width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="Curly braces"><rect width="120" height="120" rx="24" fill="#1A4D8F"/><path d="M48 30c-12 0-12 6-12 16s-2 14-10 14c8 0 10 4 10 14s0 16 12 16M72 30c12 0 12 6 12 16s2 14 10 14c-8 0-10 4-10 14s0 16-12 16" fill="none" stroke="#FFFDF8" stroke-width="7" stroke-linecap="round"/></svg>
+<h1>Compiler Night School</h1>
+<p>Week three: from text to running code.</p>
+</section></foreignObject></svg>
+<svg data-marpit-svg="" viewBox="0 0 1280 720"><foreignObject width="1280" height="720"><section id="2" data-theme="night-school" lang="en" data-paginate="true" data-marpit-pagination="2" data-marpit-pagination-total="5" style="--paginate:true;">
+<h2>Lexing</h2>
+<div class="cols">
+<ul>
+<li>Characters in, tokens out</li>
+<li>Whitespace and comments are dropped</li>
+<li>Every token remembers its line</li>
+</ul>
+<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAFZklEQVR4nAXBsQqCQAAA0D7CpcXFxaWlxaXFpaXFxeWWUEQuCY2SQ6QTkaMkJfIIyYy4RYQGndzc3Nz8o96bcYDNwZcHHwG8RfBagHwJnhKgK/CQwX0N0g24KSBWwQUAsgWRAcIdCGxwPgHfAx4GKALuFRxTcMiAnYN9CSwGYAXMHzBaoM84jc21L699BO0taq+Fli+1p6TRlfaQtftaSzfaTdFiVbsAjWy1yNDCnRbY2vmk+Z7mYQ1FmnvVjql2yDQ71/alZjENVpr504xW02ccZHP45eFHgG8RvhYwX8KnBOkKPmR4X8N0A28KjFV4AZBsYWTAcAcDG55P0PeghyGKoHuFxxQeMmjncF9Ci0FYQfMHjRbqM85hc+fLOx/BeYvOa+HkS+cpOXTlPGTnvnbSjXNTnFh1LsAhWycynHDnBLZzPjm+53jYQZHjXp1j6hwyx86dfelYzIGVY/4co3X0GYfYHH159BHQW0SvBcqX6CkhukIPGd3XKN2gm4JiFV0AIlsUGSjcocBG5xPyPeRhhCLkXtExRYcM2Tnal8hiCFbI/CGjRfqMw2yOvzz+CPgt4tcC50v8lDBd4YeM72ucbvBNwbGKLwCTLY4MHO5wYOPzCfse9jBGEXav+JjiQ4btHO9LbDEMK2z+sNFifcYRNidfnnwE8hbJa0HyJXlKhK7IQyb3NUk35KaQWCUXQMiWRAYJdySwyflEfI94mKCIuFdyTMkhI3ZO9iWxGIEVMX/EaIk+4xI2T7588hGSt5i8Fkm+TJ5SQlfJQ07u6yTdJDclidXkAhKyTSIjCXdJYCfnU+J7iYcTFCXuNTmmySFL7DzZl4nFElgl5i8x2kSfcZTN6ZenH4G+Rfpa0HxJnxKlK/qQ6X1N0w29KTRW6QVQsqWRQcMdDWx6PlHfox6mKKLulR5TesiondN9SS1GYUXNHzVaqs+4gs2LL198hOItFq9FkS+Lp1TQVfGQi/u6SDfFTSlitbiAgmyLyCjCXRHYxflU+F7h4QJFhXstjmlxyAo7L/ZlYbECVoX5K4y20GccY3P25dlHYG+RvRYsX7KnxOiKPWR2X7N0w24Ki1V2AYxsWWSwcMcCm51PzPeYhxmKmHtlx5QdMmbnbF8yizFYMfPHjJbpM65m8/rL1x+hfov1a1Hny/op1XRVP+T6vq7TTX1T6litL6Am2zoy6nBXB3Z9PtW+V3u4RlHtXutjWh+y2s7rfVlbrIZVbf5qo631GdewefPlm4/QvMXmtWjyZfOUGrpqHnJzXzfpprkpTaw2F9CQbRMZTbhrArs5nxrfazzcoKhxr80xbQ5ZY+fNvmws1sCqMX+N0Tb6jOvYvPvy3Ufo3mL3WnT5sntKHV11D7m7r7t0092ULla7C+jItouMLtx1gd2dT53vdR7uUNS51+6Ydoess/NuX3YW62DVmb/OaDt9xvVs3n/5/iP0b7F/Lfp82T+lnq76h9zf13266W9KH6v9BfRk20dGH+76wO7Pp973eg/3KOrda39M+0PW23m/L3uL9bDqzV9vtL0+4wY2H7788BGGtzi8FkO+HJ7SQFfDQx7u6yHdDDdliNXhAgayHSJjCHdDYA/n0+B7g4cHFA3udTimwyEb7HzYl4PFBlgN5m8w2kGfcSObj19+/AjjWxxfizFfjk9ppKvxIY/39Zhuxpsyxup4ASPZjpExhrsxsMfzafS90cMjikb3Oh7T8ZCNdj7uy9FiI6xG8zca7ajPuInNpy8/fYTpLU6vxZQvp6c00dX0kKf7eko3002ZYnW6gIlsp8iYwt0U2NP5NPne5OEJRZN7nY7pdMgmO5/25WSxCVaT+ZuMdtL//OVOLuWI++YAAAAASUVORK5CYII=" alt="Token colour chart">
+</div>
+</section></foreignObject></svg>
+<svg data-marpit-svg="" viewBox="0 0 1280 720"><foreignObject width="1280" height="720"><section id="3" data-theme="night-school" lang="en" data-paginate="true" data-marpit-pagination="3" data-marpit-pagination-total="5" style="--paginate:true;">
+<h2>Parsing</h2>
+<pre><code>expr  := term (('+' | '-') term)*
+term  := factor (('*' | '/') factor)*
+factor := NUMBER | '(' expr ')'</code></pre>
+</section></foreignObject></svg>
+<svg data-marpit-svg="" viewBox="0 0 1280 720"><foreignObject width="1280" height="720"><section id="4" data-theme="night-school" lang="en" data-paginate="true" data-marpit-pagination="4" data-marpit-pagination-total="5" style="--paginate:true;">
+<h2>Code Generation</h2>
+<div class="cols">
+<video muted playsinline preload="none" poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90'%3E%3Crect width='160' height='90' fill='%23202124'/%3E%3Ctext x='18' y='52' font-family='monospace' font-size='16' fill='%23FFFDF8'%3Emov r0, %231%3C/text%3E%3C/svg%3E"></video>
+<p>Walk the tree, emit one instruction per node, then let the peephole pass tidy up.</p>
+</div>
+</section></foreignObject></svg>
+<svg data-marpit-svg="" viewBox="0 0 1280 720"><foreignObject width="1280" height="720"><section id="5" data-theme="night-school" lang="en" data-paginate="true" data-marpit-pagination="5" data-marpit-pagination-total="5" style="--paginate:true;">
+<h2>Homework</h2>
+<ol>
+<li>Add a modulo operator to the grammar</li>
+<li>Report errors with line and column</li>
+<li>Bring one question for next week</li>
+</ol>
+</section></foreignObject></svg>
+</div>
+</div>
+<div class="bespoke-marp-note" data-index="0" tabindex="0"><p>Remind everyone that the room closes at nine.</p></div>
+<div class="bespoke-marp-note" data-index="1" tabindex="0"><p>Ask who has written a tokenizer before.</p></div>
+<div class="bespoke-marp-note" data-index="3" tabindex="0"><p>Show the generated assembly on the projector.</p></div>
+<div class="bespoke-progress-parent"><div class="bespoke-progress-bar"></div></div>
+<script>
+// A small stand-in for Marp's bespoke template: classes, #N hash, keys and the on-screen controller.
+(function () {
+  var parent = document.querySelector('.bespoke-marp-parent');
+  var slides = [].slice.call(document.querySelectorAll('.marpit > svg[data-marpit-svg]'));
+  var page = document.querySelector('[data-bespoke-marp-osc="page"]');
+  var progress = document.querySelector('.bespoke-progress-bar');
+  var index = -1;
+  slides.forEach(function (s) { s.classList.add('bespoke-marp-slide'); });
+
+  function activate(i, fromHash) {
+    i = Math.max(0, Math.min(slides.length - 1, i));
+    if (i === index) return;
+    if (index >= 0) slides[index].classList.remove('bespoke-marp-active');
+    index = i;
+    slides[i].classList.add('bespoke-marp-active');
+    page.textContent = 'Page ' + (i + 1) + ' of ' + slides.length;
+    progress.style.width = (slides.length > 1 ? i / (slides.length - 1) * 100 : 100) + '%';
+    if (!fromHash) history.replaceState(null, document.title, '#' + (i + 1));
+  }
+  function fromHash() {
+    var n = parseInt(location.hash.replace(/^#/, ''), 10);
+    return isNaN(n) ? 0 : n - 1;
+  }
+  function fullscreen() {
+    var d = document;
+    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    else { var el = d.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen).call(el); }
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    var k = e.key;
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || (k === ' ' && !e.shiftKey)) { activate(index + 1); e.preventDefault(); }
+    else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp' || (k === ' ' && e.shiftKey)) { activate(index - 1); e.preventDefault(); }
+    else if (k === 'Home') { activate(0); e.preventDefault(); }
+    else if (k === 'End') { activate(slides.length - 1); e.preventDefault(); }
+    else if (k === 'f' || k === 'F11') { fullscreen(); e.preventDefault(); }
+  });
+  window.addEventListener('hashchange', function () { activate(fromHash(), true); });
+  document.querySelector('[data-bespoke-marp-osc="prev"]').addEventListener('click', function () { activate(index - 1); });
+  document.querySelector('[data-bespoke-marp-osc="next"]').addEventListener('click', function () { activate(index + 1); });
+  document.querySelector('[data-bespoke-marp-osc="fullscreen"]').addEventListener('click', fullscreen);
+  var idle = 0;
+  function wake() {
+    parent.classList.remove('bespoke-marp-inactive');
+    clearTimeout(idle);
+    idle = setTimeout(function () { parent.classList.add('bespoke-marp-inactive'); }, 2000);
+  }
+  document.addEventListener('mousemove', wake);
+  wake();
+  activate(fromHash());
+})();
+</script>
+<script>
+// WebKit paints positioned HTML inside <foreignObject> without the SVG's scaling. Like Marp's
+// polyfill, scale each section with CSS instead, in WebKit only, re-checked every frame.
+(function () {
+  var ua = navigator.userAgent;
+  if (!/AppleWebKit/.test(ua) || /Chrome|Chromium|CriOS|Edg|OPR|FxiOS/.test(ua)) return;
+  function apply() {
+    [].forEach.call(document.querySelectorAll('svg[data-marpit-svg]'), function (svg) {
+      var vb = svg.viewBox.baseVal, w = svg.clientWidth, h = svg.clientHeight;
+      if (!w || !h || !vb || !vb.width) return;
+      var k = Math.min(w / vb.width, h / vb.height);
+      var t = 'translate3d(' + (w - k * vb.width) / 2 + 'px,' + (h - k * vb.height) / 2 + 'px,0) scale(' + k + ')';
+      [].forEach.call(svg.querySelectorAll(':scope > foreignObject > section'), function (sec) {
+        if (sec.style.transform !== t) { sec.style.transformOrigin = '0 0'; sec.style.transform = t; }
+      });
+    });
+    requestAnimationFrame(apply);
+  }
+  apply();
+})();
+</script>
+</body>
+</html>

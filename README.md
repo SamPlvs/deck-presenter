@@ -6,19 +6,32 @@ audience window on the projector, kept in step.
 
 <img src="macos/Resources/icon-1024.png" width="128" alt="Deck Presenter icon">
 
+## Download
+
+**[Download the latest version](https://github.com/SamPlvs/deck-presenter/releases/latest)**: open
+the `.dmg` and drag Deck Presenter to Applications. macOS 13 or later, Apple silicon or Intel.
+
+The first time you open it, macOS warns that it can't check the app, because this build isn't
+notarized by Apple. Dismiss the warning, then go to **System Settings ▸ Privacy & Security**
+and click **Open Anyway**. After that it opens normally.
+
 ## What it opens
 
 - **A single HTML file.** Claude's one-file decks, including the "(with presenter)" bundles,
-  which carry the deck inside them.
+  which carry the deck inside them, and HTML decks made with other tools.
 - **A folder exported with its media.** Images and videos load from the folder by their
   relative paths, and video streams and seeks the way it does on the web.
 - **A .zip export.** Unpacked into the app's cache; save a copy to keep changes.
 - **A folder with several decks.** A picker lists them (up to three folders deep); switch
   between them at any time with **File ▸ Switch Deck** (⇧⌘O).
 
-Decks built on `<deck-stage>` (Claude's format) get the full presenter: notes, next slide,
-slide strip, reordering and editing. Any other HTML deck runs in **mirror mode**: the arrow
-keys, Page Up/Down and Space move your view and the audience window together.
+Any deck whose slides the presenter can find gets the full presenter: notes, next slide,
+slide strip, reordering, hiding, editing and saving. That includes decks built on
+`<deck-stage>` (Claude's format) and most other HTML decks (see
+[Other deck formats](#other-deck-formats)). A page without separate slides opens in the
+**basic view**: the presenter couldn't find separate slides, so the slide strip, next slide,
+notes and editing aren't available, and the arrow keys, Page Up/Down and Space move your
+screen and the audience screen together.
 
 ## Presenting
 
@@ -42,6 +55,39 @@ awake while the audience window is open.
 
 Until you save, changes are kept by the app for that deck, and the file is untouched.
 
+## Other deck formats
+
+Decks that don't use `<deck-stage>` get the same presenter when their slides can be found:
+
+- **reveal.js.** Every slide, vertical slides included. Notes from `<aside class="notes">`,
+  `data-notes` or reveal's own notes.
+- **Marp.** The HTML export (one slide at a time), with its presenter notes. A plain export
+  that stacks the slides scrolls from slide to slide.
+- **remark, impress.js and shower.**
+- **Decks exported by other tools.** A container whose slides are all the same kind of
+  element (`<section>`s, say, or elements with a `slide` class), either shown one at a time
+  (the one on show marked with a class such as `on`, `active` or `current`, or the others
+  hidden) or stacked as full-screen pages that scroll.
+
+The presenter moves these decks through their own controls (their API, their slide number
+in the address such as `#3`, or their arrow keys), so anything a deck does when a slide comes
+up still happens. A slide's name in the strip is its `data-label`, else its first heading.
+Notes come from `data-speaker-notes`, `data-notes` or a `.notes` element in the slide. The
+deck's own floating hints, notes and slide list are hidden in every view, and its slide
+counter, progress bar and controls in your own views. The audience screen shows those as the
+deck draws them while the slides run in the file's order with none hidden; they count in the
+file's order, so once slides are moved or hidden they're hidden there too.
+
+**Save** writes into the slides in the file, the same way as for Claude decks: the new order,
+hidden slides (marked `data-deck-skip`), text edits, and notes (as `data-speaker-notes`, and in
+the deck's own notes where it keeps them on the slide or, for Marp, beside it). A reveal.js
+slide stays a top-level or a vertical slide, as it was. Hidden slides are skipped when you
+present the saved file in Deck Presenter; opened in a browser on its own, a deck from another
+tool still shows them, because its own controls don't know the mark. A deck that keeps slide
+titles or notes in its script (for its own slide list, say) also still lists them in the old
+order there. A deck that builds its slides with a script while it runs (remark, for example)
+can be presented and changed, but not saved back into its file.
+
 ## Keyboard
 
 | Key | Action |
@@ -58,13 +104,10 @@ Until you save, changes are kept by the app for that deck, and the file is untou
 | ⌘0 | Reset the layout |
 | ⌘/ | All shortcuts |
 
-## Install
+## Build it yourself
 
-Download *Deck Presenter.dmg*, open it and drag the app to Applications. A build that is not
-notarized by Apple needs one extra step the first time on another Mac: open the app, dismiss
-the warning, then go to **System Settings ▸ Privacy & Security** and click **Open Anyway**.
-
-Or build it yourself (needs the Xcode command line tools, macOS 13 or later):
+Instead of [downloading it](#download), build and install it from this repository (needs the
+Xcode command line tools, macOS 13 or later):
 
 ```bash
 make install

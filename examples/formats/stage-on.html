@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tidewater field guide</title>
+<!--
+  Regression fixture for Deck Presenter: the "#stage > section.on" deck pattern (README.md in
+  this folder). It behaves like a real one-file export of that kind, written from scratch:
+  a 1920x1080 stage scaled to fit, the shown slide carries class "on", the place is kept in the
+  URL as #N, keys and clicks move the deck, embedded figures are built into .xe elements when
+  their slide is shown, and the deck's own chrome (#pv-*) floats outside #stage.
+  Speaker notes live in a closure array, empty as in the real exports: nothing outside the
+  script can read them.
+-->
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#0A0B0A;color:#E8EEE6;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;cursor:default}
+#stage>section{position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:hidden;padding:120px 160px;display:flex;flex-direction:column;gap:44px}
+#stage>section:not(.on){display:none!important}
+#stage>section.on{animation:pv-in 320ms both}
+@keyframes pv-in{from{opacity:0}to{opacity:1}}
+#stage.hide-cursor{cursor:none}
+.cover{justify-content:center;background:radial-gradient(1200px 700px at 85% 20%,#14301A 0,#0A0B0A 70%)}
+.kicker{font:600 26px/1 Menlo,monospace;letter-spacing:.14em;text-transform:uppercase;color:#52D53C}
+h1{font-size:136px;line-height:1.02;letter-spacing:-4px;font-weight:800}
+h2{font-size:78px;line-height:1.08;letter-spacing:-2px;font-weight:750}
+.lede{font-size:40px;line-height:1.4;color:#949893;max-width:1340px}
+.mark{width:120px;height:120px}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:36px}
+.tile{border:1px solid #2B2E2B;border-radius:18px;padding:36px 40px;background:#111311}
+.tile h3{font-size:30px;color:#949893;font-weight:600}
+.tile .v{font-size:84px;font-weight:800;letter-spacing:-2px;margin-top:12px}
+.tile.on{border-color:#52D53C;border-width:2px}
+.tile.on h3,.tile.on .v{color:#52D53C}
+.chart{width:100%;height:300px}
+.xe{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden;background:#111311;border:1px solid #2B2E2B}
+.xe iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;pointer-events:none}
+.media{flex:1;min-height:0;display:grid;grid-template-columns:1.4fr 1fr;gap:48px;align-items:center}
+.media video{width:100%;aspect-ratio:16/9;border-radius:18px;background:#000;display:block}
+.media img{width:100%;border-radius:18px;image-rendering:pixelated;display:block}
+.media p{font-size:30px;line-height:1.45;color:#949893;margin-top:24px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:36px;font-size:34px;line-height:1.4}
+.steps li{list-style:none;border-top:3px solid #52D53C;padding-top:24px}
+#pv-bar{position:fixed;left:0;bottom:0;height:3px;background:#52D53C;width:0;opacity:0;transition:opacity 400ms,width 200ms}
+#pv-count{position:fixed;right:18px;bottom:14px;font:500 15px Menlo,monospace;color:#E8EEE6;background:rgba(10,11,10,.82);border:1px solid #2B2E2B;padding:6px 10px;border-radius:8px;opacity:0;transition:opacity 400ms}
+body.awake #pv-bar,body.awake #pv-count{opacity:1}
+#pv-hint{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);font-size:16px;line-height:1.4;background:rgba(10,11,10,.9);border:1px solid #2B2E2B;padding:12px 18px;border-radius:10px;opacity:0;transition:opacity 600ms;pointer-events:none;white-space:nowrap}
+#pv-hint.show{opacity:1}
+#pv-notes{position:fixed;left:0;right:0;bottom:0;max-height:34%;overflow:auto;background:rgba(10,11,10,.94);border-top:1px solid #2B2E2B;padding:18px 28px 22px;font-size:18px;line-height:1.5;display:none}
+#pv-notes.show{display:block}
+#pv-notes p{margin-bottom:10px;max-width:1100px}
+#pv-list{position:fixed;inset:0;background:rgba(10,11,10,.97);overflow:auto;padding:44px 6vw 60px;display:none}
+#pv-list.show{display:block}
+#pv-list h1{font-size:26px;font-weight:700;letter-spacing:0;margin-bottom:6px}
+#pv-list .how{font-size:16px;color:#949893;margin-bottom:26px}
+#pv-list ol{list-style:none;columns:2;column-gap:48px}
+#pv-list li{display:flex;gap:14px;padding:9px 10px;border-top:1px solid #2B2E2B;font-size:17px;line-height:1.35;cursor:pointer;break-inside:avoid}
+#pv-list li:hover,#pv-list li.cur{background:#111311}
+#pv-list li.cur .n{color:#52D53C}
+#pv-list .n{font:500 15px Menlo,monospace;color:#949893;width:30px;flex:none;padding-top:2px}
+@media (max-width:800px){#pv-list ol{columns:1}}
+</style>
+</head>
+<body>
+<div id="stage">
+<section id="cover" class="cover" data-transition="fade">
+  <svg class="mark" viewBox="0 0 120 120" role="img" aria-label="Tide mark"><circle cx="60" cy="60" r="56" fill="none" stroke="#52D53C" stroke-width="6"/><path d="M14 70c14-12 28-12 46 0s32 12 46 0" fill="none" stroke="#E8EEE6" stroke-width="6" stroke-linecap="round"/><path d="M22 88c12-9 24-9 38 0s26 9 38 0" fill="none" stroke="#949893" stroke-width="5" stroke-linecap="round"/></svg>
+  <p class="kicker">Field notes · season one</p>
+  <h1>Tidewater Field Guide</h1>
+  <p class="lede">How a four-person survey team mapped three estuaries in a single season, and what the water told us.</p>
+</section>
+<section id="measured" data-transition="fade">
+  <h2>Three Things We Measured</h2>
+  <div class="tiles">
+    <div class="tile on"><h3>Salinity</h3><p class="v">31 psu</p></div>
+    <div class="tile"><h3>Turbidity</h3><p class="v">12 NTU</p></div>
+    <div class="tile"><h3>Temperature</h3><p class="v">14 °C</p></div>
+  </div>
+  <svg class="chart" viewBox="0 0 1600 300" preserveAspectRatio="none" role="img" aria-label="Readings over the season"><line x1="0" y1="290" x2="1600" y2="290" stroke="#2B2E2B" stroke-width="4"/><path d="M0 220 C200 160 400 240 600 150 S1000 60 1200 120 1500 40 1600 70" fill="none" stroke="#52D53C" stroke-width="8"/><path d="M0 260 C250 230 450 250 700 210 S1150 190 1600 170" fill="none" stroke="#949893" stroke-width="5" stroke-dasharray="16 12"/></svg>
+</section>
+<section id="figure" data-transition="fade">
+  <h2>A Live Figure</h2>
+  <div class="xe" data-e="0"></div>
+</section>
+<section id="walkthrough" data-transition="fade">
+  <h2>Video Walkthrough</h2>
+  <div class="media">
+    <video muted playsinline preload="none" poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90'%3E%3Crect width='160' height='90' fill='%23111311'/%3E%3Cpath d='M68 30v30l26-15z' fill='%2352D53C'/%3E%3C/svg%3E"></video>
+    <div>
+      <img alt="Sample grid" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAFZklEQVR4nAXBsQqCQAAA0D7CpcXFxaWlxaXFpaXFxeWWUEQuCY2SQ6QTkaMkJfIIyYy4RYQGndzc3Nz8o96bcYDNwZcHHwG8RfBagHwJnhKgK/CQwX0N0g24KSBWwQUAsgWRAcIdCGxwPgHfAx4GKALuFRxTcMiAnYN9CSwGYAXMHzBaoM84jc21L699BO0taq+Fli+1p6TRlfaQtftaSzfaTdFiVbsAjWy1yNDCnRbY2vmk+Z7mYQ1FmnvVjql2yDQ71/alZjENVpr504xW02ccZHP45eFHgG8RvhYwX8KnBOkKPmR4X8N0A28KjFV4AZBsYWTAcAcDG55P0PeghyGKoHuFxxQeMmjncF9Ci0FYQfMHjRbqM85hc+fLOx/BeYvOa+HkS+cpOXTlPGTnvnbSjXNTnFh1LsAhWycynHDnBLZzPjm+53jYQZHjXp1j6hwyx86dfelYzIGVY/4co3X0GYfYHH159BHQW0SvBcqX6CkhukIPGd3XKN2gm4JiFV0AIlsUGSjcocBG5xPyPeRhhCLkXtExRYcM2Tnal8hiCFbI/CGjRfqMw2yOvzz+CPgt4tcC50v8lDBd4YeM72ucbvBNwbGKLwCTLY4MHO5wYOPzCfse9jBGEXav+JjiQ4btHO9LbDEMK2z+sNFifcYRNidfnnwE8hbJa0HyJXlKhK7IQyb3NUk35KaQWCUXQMiWRAYJdySwyflEfI94mKCIuFdyTMkhI3ZO9iWxGIEVMX/EaIk+4xI2T7588hGSt5i8Fkm+TJ5SQlfJQ07u6yTdJDclidXkAhKyTSIjCXdJYCfnU+J7iYcTFCXuNTmmySFL7DzZl4nFElgl5i8x2kSfcZTN6ZenH4G+Rfpa0HxJnxKlK/qQ6X1N0w29KTRW6QVQsqWRQcMdDWx6PlHfox6mKKLulR5TesiondN9SS1GYUXNHzVaqs+4gs2LL198hOItFq9FkS+Lp1TQVfGQi/u6SDfFTSlitbiAgmyLyCjCXRHYxflU+F7h4QJFhXstjmlxyAo7L/ZlYbECVoX5K4y20GccY3P25dlHYG+RvRYsX7KnxOiKPWR2X7N0w24Ki1V2AYxsWWSwcMcCm51PzPeYhxmKmHtlx5QdMmbnbF8yizFYMfPHjJbpM65m8/rL1x+hfov1a1Hny/op1XRVP+T6vq7TTX1T6litL6Am2zoy6nBXB3Z9PtW+V3u4RlHtXutjWh+y2s7rfVlbrIZVbf5qo631GdewefPlm4/QvMXmtWjyZfOUGrpqHnJzXzfpprkpTaw2F9CQbRMZTbhrArs5nxrfazzcoKhxr80xbQ5ZY+fNvmws1sCqMX+N0Tb6jOvYvPvy3Ufo3mL3WnT5sntKHV11D7m7r7t0092ULla7C+jItouMLtx1gd2dT53vdR7uUNS51+6Ydoess/NuX3YW62DVmb/OaDt9xvVs3n/5/iP0b7F/Lfp82T+lnq76h9zf13266W9KH6v9BfRk20dGH+76wO7Pp973eg/3KOrda39M+0PW23m/L3uL9bDqzV9vtL0+4wY2H7788BGGtzi8FkO+HJ7SQFfDQx7u6yHdDDdliNXhAgayHSJjCHdDYA/n0+B7g4cHFA3udTimwyEb7HzYl4PFBlgN5m8w2kGfcSObj19+/AjjWxxfizFfjk9ppKvxIY/39Zhuxpsyxup4ASPZjpExhrsxsMfzafS90cMjikb3Oh7T8ZCNdj7uy9FiI6xG8zca7ajPuInNpy8/fYTpLU6vxZQvp6c00dX0kKf7eko3002ZYnW6gIlsp8iYwt0U2NP5NPne5OEJRZN7nY7pdMgmO5/25WSxCVaT+ZuMdtL//OVOLuWI++YAAAAASUVORK5CYII=">
+      <p>The poster frame stands in for the clip; the walkthrough itself is played from the field laptop.</p>
+    </div>
+  </div>
+</section>
+<section id="next" data-transition="fade">
+  <h2>What Happens Next</h2>
+  <ul class="steps">
+    <li>Repeat the transects at spring tide.</li>
+    <li>Share the readings with the harbour office.</li>
+    <li>Publish the field guide as a booklet.</li>
+  </ul>
+</section>
+</div>
+<div id="pv-bar"></div>
+<div id="pv-count"></div>
+<div id="pv-hint">← → or click to move · type a number and Return to jump · G slide list · N notes · F full screen</div>
+<div id="pv-notes"></div>
+<div id="pv-list"><h1>Slides</h1><p class="how">Click a slide, or type its number and press Return. Esc closes.</p><ol></ol></div>
+<script>
+(function () {
+  var stage = document.getElementById('stage');
+  var slides = [].slice.call(stage.querySelectorAll('#stage>section'));
+  var total = slides.length, at = -1;
+  var bar = document.getElementById('pv-bar'), count = document.getElementById('pv-count');
+  var hint = document.getElementById('pv-hint'), notesBox = document.getElementById('pv-notes');
+  var list = document.getElementById('pv-list'), items = list.querySelector('ol');
+  var TITLES = ['Tidewater Field Guide', 'Three Things We Measured', 'A Live Figure', 'Video Walkthrough', 'What Happens Next'];
+  var NOTES = ['', '', '', '', ''];
+  var EMBEDS = [
+    '<svg viewBox="0 0 800 320" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">' +
+    '<g fill="#52D53C"><rect class="b" x="60" width="120" y="60" height="220"/><rect class="b" x="240" width="120" y="120" height="160"/>' +
+    '<rect class="b" x="420" width="120" y="40" height="240"/><rect class="b" x="600" width="120" y="160" height="120"/></g>' +
+    '<text id="t" x="60" y="310" fill="#949893" font-size="18" font-family="Menlo,monospace"></text></svg>' +
+    '<script>document.getElementById("t").textContent="drawn " + new Date().toISOString().slice(11, 19);<\/script>'
+  ];
+
+  function frame(body) {
+    return '<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#111311;overflow:hidden}' +
+      '.b{transform-origin:50% 280px;transform-box:view-box;animation:grow .9s cubic-bezier(.2,.8,.2,1) both}' +
+      '@keyframes grow{from{transform:scaleY(0)}}</style></head><body>' + body + '</body></html>';
+  }
+  function fit() {
+    var k = Math.min(innerWidth / 1920, innerHeight / 1080);
+    stage.style.transform = 'scale(' + k + ') translate(-50%,-50%)';
+  }
+  function buildFigures(sec) {
+    [].forEach.call(sec.querySelectorAll('.xe'), function (box) {
+      var f = document.createElement('iframe');
+      f.setAttribute('tabindex', '-1');
+      f.setAttribute('title', 'Animated figure');
+      f.srcdoc = frame(EMBEDS[+box.dataset.e] || '');
+      box.appendChild(f);
+    });
+  }
+  function clearFigures(sec) {
+    [].forEach.call(sec.querySelectorAll('.xe'), function (box) { box.innerHTML = ''; });
+  }
+  function show(i, keepHash) {
+    i = Math.max(0, Math.min(total - 1, i));
+    if (i === at) return;
+    if (at >= 0) { slides[at].classList.remove('on'); clearFigures(slides[at]); }
+    at = i;
+    slides[i].classList.add('on');
+    buildFigures(slides[i]);
+    bar.style.width = ((i + 1) / total * 100) + '%';
+    count.textContent = (i + 1) + ' / ' + total;
+    notesBox.innerHTML = NOTES[i] || '<p>No notes for this slide.</p>';
+    [].forEach.call(items.children, function (li, k) { li.classList.toggle('cur', k === i); });
+    if (!keepHash) { try { history.replaceState(null, '', '#' + (i + 1)); } catch (e) { location.hash = i + 1; } }
+  }
+  function replay() {
+    var i = at;
+    slides[i].classList.remove('on');
+    clearFigures(slides[i]);
+    at = -1;
+    void slides[i].offsetWidth;
+    show(i);
+  }
+  TITLES.forEach(function (title, i) {
+    var li = document.createElement('li'), n = document.createElement('span'), t = document.createElement('span');
+    n.className = 'n'; n.textContent = i + 1; t.textContent = title;
+    li.appendChild(n); li.appendChild(t);
+    li.onclick = function () { show(i); toggleList(false); };
+    items.appendChild(li);
+  });
+  var typed = '';
+  function toggleList(on) {
+    if (on == null) on = !list.classList.contains('show');
+    list.classList.toggle('show', on);
+    typed = '';
+  }
+  function fullScreen() {
+    var d = document, el = d.documentElement;
+    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    else if (el.requestFullscreen || el.webkitRequestFullscreen) (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+  }
+  var idle = 0;
+  function wake() {
+    document.body.classList.add('awake');
+    stage.classList.remove('hide-cursor');
+    clearTimeout(idle);
+    idle = setTimeout(function () { document.body.classList.remove('awake'); stage.classList.add('hide-cursor'); }, 2200);
+  }
+
+  addEventListener('keydown', function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    var k = e.key;
+    if (/^[0-9]$/.test(k)) { typed += k; return; }
+    if (k === 'Enter' && typed) { show(parseInt(typed, 10) - 1); typed = ''; toggleList(false); e.preventDefault(); return; }
+    typed = '';
+    if (k === 'Escape') { toggleList(false); notesBox.classList.remove('show'); return; }
+    if (k === 'g' || k === 'G') { toggleList(); return; }
+    if (k === 'f' || k === 'F') { fullScreen(); return; }
+    if (k === 'n' || k === 'N') { notesBox.classList.toggle('show'); return; }
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === ' ' || k === 'Enter') { show(at + 1); e.preventDefault(); }
+    else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp' || k === 'Backspace') { show(at - 1); e.preventDefault(); }
+    else if (k === 'Home') { show(0); e.preventDefault(); }
+    else if (k === 'End') { show(total - 1); e.preventDefault(); }
+    else if (k === 'r' || k === 'R') replay();
+  });
+  // A click on the slide moves it: the left 30% goes back, anywhere else goes on.
+  stage.addEventListener('click', function (e) {
+    if (window.getSelection && String(getSelection())) return;
+    show(at + (e.clientX < innerWidth * 0.3 ? -1 : 1));
+  });
+  var touchX = null;
+  addEventListener('touchstart', function (e) { touchX = e.touches[0].clientX; }, { passive: true });
+  addEventListener('touchend', function (e) {
+    if (touchX == null) return;
+    var dx = e.changedTouches[0].clientX - touchX; touchX = null;
+    if (Math.abs(dx) > 50) show(at + (dx < 0 ? 1 : -1));
+  }, { passive: true });
+  addEventListener('mousemove', wake);
+  addEventListener('resize', fit);
+  addEventListener('hashchange', function () { var n = parseInt(location.hash.slice(1), 10); if (n) show(n - 1, true); });
+
+  fit();
+  show((parseInt(location.hash.slice(1), 10) || 1) - 1, true);
+  hint.classList.add('show');
+  setTimeout(function () { hint.classList.remove('show'); }, 5200);
+})();
+</script>
+</body>
+</html>

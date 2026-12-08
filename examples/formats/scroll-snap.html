@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glacier survey 2026</title>
+<!--
+  Regression fixture for Deck Presenter: a scrolling deck with no script at all (README.md in
+  this folder). Every slide is a full-height <section> stacked down the page, and CSS scroll
+  snapping stops on each one. The browser's own keys move it (Space, Page Down / Up, the up
+  and down arrows, Home, End), and #id links scroll to a slide.
+-->
+<style>
+html { scroll-snap-type: y mandatory; overflow-y: scroll; }
+body { margin: 0; font-family: "Avenir Next", Avenir, "Helvetica Neue", Arial, sans-serif; color: #0F2A3D; }
+main > section { height: 100vh; scroll-snap-align: start; box-sizing: border-box; padding: 10vh 10vw;
+  display: flex; flex-direction: column; justify-content: center; gap: 3vh; background: #EAF4FB; overflow: hidden; }
+main > section:nth-child(even) { background: #D7E9F5; }
+h1 { font-size: 10vmin; margin: 0; letter-spacing: -.02em; }
+h2 { font-size: 7vmin; margin: 0; }
+p, li { font-size: 3.2vmin; line-height: 1.5; margin: 0; }
+ul { margin: 0; padding-left: 1.2em; }
+.ridge { width: 60vmin; height: 20vmin; }
+.split { display: flex; gap: 5vw; align-items: center; }
+.split img { width: 36vmin; height: 20vmin; image-rendering: pixelated; border-radius: 1vmin; }
+.split svg { width: 56vmin; height: 26vmin; }
+.split video { width: 40vmin; height: 22.5vmin; background: #0F2A3D; border-radius: 1vmin; }
+nav.toc { position: fixed; right: 2vw; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 1vh; }
+nav.toc a { display: block; width: 1.4vmin; height: 1.4vmin; border-radius: 50%; background: rgba(15,42,61,.35); }
+</style>
+</head>
+<body>
+<nav class="toc" aria-label="Slides">
+  <a href="#survey" aria-label="Slide 1"></a><a href="#sites" aria-label="Slide 2"></a><a href="#thickness" aria-label="Slide 3"></a><a href="#next-season" aria-label="Slide 4"></a>
+</nav>
+<main>
+  <section id="survey">
+    <svg class="ridge" viewBox="0 0 600 200" role="img" aria-label="Mountain ridge">
+      <path d="M0 200 L120 70 L190 130 L300 20 L410 120 L480 80 L600 200 Z" fill="#7FB3D5"/>
+      <path d="M300 20 L340 60 L320 58 L300 80 L282 56 L262 62 Z" fill="#FFFFFF"/>
+    </svg>
+    <h1>Glacier Survey 2026</h1>
+    <p>Six weeks on the ice, four stations and one very patient snowcat.</p>
+  </section>
+  <section id="sites">
+    <h2>Field Sites</h2>
+    <div class="split">
+      <ul>
+        <li>North col weather station</li>
+        <li>Two boreholes on the main tongue</li>
+        <li>A time-lapse camera at the snout</li>
+      </ul>
+      <img alt="Station colour key" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAFZklEQVR4nAXBsQqCQAAA0D7CpcXFxaWlxaXFpaXFxeWWUEQuCY2SQ6QTkaMkJfIIyYy4RYQGndzc3Nz8o96bcYDNwZcHHwG8RfBagHwJnhKgK/CQwX0N0g24KSBWwQUAsgWRAcIdCGxwPgHfAx4GKALuFRxTcMiAnYN9CSwGYAXMHzBaoM84jc21L699BO0taq+Fli+1p6TRlfaQtftaSzfaTdFiVbsAjWy1yNDCnRbY2vmk+Z7mYQ1FmnvVjql2yDQ71/alZjENVpr504xW02ccZHP45eFHgG8RvhYwX8KnBOkKPmR4X8N0A28KjFV4AZBsYWTAcAcDG55P0PeghyGKoHuFxxQeMmjncF9Ci0FYQfMHjRbqM85hc+fLOx/BeYvOa+HkS+cpOXTlPGTnvnbSjXNTnFh1LsAhWycynHDnBLZzPjm+53jYQZHjXp1j6hwyx86dfelYzIGVY/4co3X0GYfYHH159BHQW0SvBcqX6CkhukIPGd3XKN2gm4JiFV0AIlsUGSjcocBG5xPyPeRhhCLkXtExRYcM2Tnal8hiCFbI/CGjRfqMw2yOvzz+CPgt4tcC50v8lDBd4YeM72ucbvBNwbGKLwCTLY4MHO5wYOPzCfse9jBGEXav+JjiQ4btHO9LbDEMK2z+sNFifcYRNidfnnwE8hbJa0HyJXlKhK7IQyb3NUk35KaQWCUXQMiWRAYJdySwyflEfI94mKCIuFdyTMkhI3ZO9iWxGIEVMX/EaIk+4xI2T7588hGSt5i8Fkm+TJ5SQlfJQ07u6yTdJDclidXkAhKyTSIjCXdJYCfnU+J7iYcTFCXuNTmmySFL7DzZl4nFElgl5i8x2kSfcZTN6ZenH4G+Rfpa0HxJnxKlK/qQ6X1N0w29KTRW6QVQsqWRQcMdDWx6PlHfox6mKKLulR5TesiondN9SS1GYUXNHzVaqs+4gs2LL198hOItFq9FkS+Lp1TQVfGQi/u6SDfFTSlitbiAgmyLyCjCXRHYxflU+F7h4QJFhXstjmlxyAo7L/ZlYbECVoX5K4y20GccY3P25dlHYG+RvRYsX7KnxOiKPWR2X7N0w24Ki1V2AYxsWWSwcMcCm51PzPeYhxmKmHtlx5QdMmbnbF8yizFYMfPHjJbpM65m8/rL1x+hfov1a1Hny/op1XRVP+T6vq7TTX1T6litL6Am2zoy6nBXB3Z9PtW+V3u4RlHtXutjWh+y2s7rfVlbrIZVbf5qo631GdewefPlm4/QvMXmtWjyZfOUGrpqHnJzXzfpprkpTaw2F9CQbRMZTbhrArs5nxrfazzcoKhxr80xbQ5ZY+fNvmws1sCqMX+N0Tb6jOvYvPvy3Ufo3mL3WnT5sntKHV11D7m7r7t0092ULla7C+jItouMLtx1gd2dT53vdR7uUNS51+6Ydoess/NuX3YW62DVmb/OaDt9xvVs3n/5/iP0b7F/Lfp82T+lnq76h9zf13266W9KH6v9BfRk20dGH+76wO7Pp973eg/3KOrda39M+0PW23m/L3uL9bDqzV9vtL0+4wY2H7788BGGtzi8FkO+HJ7SQFfDQx7u6yHdDDdliNXhAgayHSJjCHdDYA/n0+B7g4cHFA3udTimwyEb7HzYl4PFBlgN5m8w2kGfcSObj19+/AjjWxxfizFfjk9ppKvxIY/39Zhuxpsyxup4ASPZjpExhrsxsMfzafS90cMjikb3Oh7T8ZCNdj7uy9FiI6xG8zca7ajPuInNpy8/fYTpLU6vxZQvp6c00dX0kKf7eko3002ZYnW6gIlsp8iYwt0U2NP5NPne5OEJRZN7nY7pdMgmO5/25WSxCVaT+ZuMdtL//OVOLuWI++YAAAAASUVORK5CYII=">
+    </div>
+  </section>
+  <section id="thickness">
+    <h2>Ice Thickness</h2>
+    <div class="split">
+      <svg viewBox="0 0 560 260" role="img" aria-label="Thickness by station">
+        <line x1="20" y1="240" x2="540" y2="240" stroke="#0F2A3D" stroke-width="3"/>
+        <polyline points="40,60 160,90 280,140 400,170 520,210" fill="none" stroke="#1F6FA8" stroke-width="8" stroke-linejoin="round"/>
+      </svg>
+      <video muted playsinline preload="none"></video>
+    </div>
+  </section>
+  <section id="next-season">
+    <h2>Next Season</h2>
+    <p>Repeat the boreholes, add a second camera, and bring warmer socks.</p>
+  </section>
+</main>
+</body>
+</html>

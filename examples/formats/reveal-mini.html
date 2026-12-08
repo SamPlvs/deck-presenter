@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Northwind quarterly</title>
+<!--
+  Regression fixture for Deck Presenter: a reveal.js-style deck (README.md in this folder).
+  The markup is reveal's (.reveal > .slides > section, a vertical stack, aside.notes and
+  data-notes), and the small window.Reveal below behaves like reveal.js 4/5 for what a presenter
+  touches: present/past/future classes, hidden + aria-hidden on slides that are not shown,
+  inline display by view distance, a 1280x720 slide area scaled with a transform, the place
+  kept in the URL as #/h or #/h/v (counted from 0, the first slide has no hash), keyCode-based
+  keys on the document, and 'ready' / 'slidechanged' events fired on the .reveal element.
+  It is written from scratch for testing and is not reveal.js.
+-->
+<style>
+html,body{width:100%;height:100%;margin:0;overflow:hidden}
+body{background:#191919;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;font-size:42px}
+.reveal{position:relative;width:100%;height:100%;overflow:hidden;touch-action:pinch-zoom}
+.reveal .slides{position:absolute;width:100%;height:100%;top:0;right:0;bottom:0;left:0;margin:auto;pointer-events:none;overflow:visible;z-index:1;text-align:center;perspective:600px;perspective-origin:50% 40%}
+.reveal .slides>section,.reveal .slides>section>section{display:none;position:absolute;width:100%;pointer-events:auto;z-index:10;transform-style:flat;box-sizing:border-box;padding:20px;
+  transition:transform .4s cubic-bezier(.26,.86,.44,.985),opacity .4s cubic-bezier(.26,.86,.44,.985)}
+.reveal .slides>section.present,.reveal .slides>section>section.present{z-index:11;opacity:1}
+.reveal .slides>section:not(.present),.reveal .slides>section>section:not(.present){pointer-events:none}
+.reveal .slides>section.past,.reveal .slides>section.future,.reveal .slides>section.past>section,.reveal .slides>section.future>section,
+.reveal .slides>section>section.past,.reveal .slides>section>section.future{opacity:0}
+.reveal .slides>section.past{transform:translate(-150%,0)}
+.reveal .slides>section.future{transform:translate(150%,0)}
+.reveal .slides>section>section.past{transform:translate(0,-150%)}
+.reveal .slides>section>section.future{transform:translate(0,150%)}
+.reveal .slides>section.stack{padding-top:0;padding-bottom:0;pointer-events:none;height:100%}
+.reveal aside.notes{display:none}
+.reveal h1,.reveal h2{margin:0 0 30px;font-weight:600;line-height:1.2;letter-spacing:normal;text-transform:uppercase;color:#fff}
+.reveal h1{font-size:2.5em}
+.reveal h2{font-size:1.6em}
+.reveal p{margin:20px 0;line-height:1.3}
+.reveal ul{display:inline-block;text-align:left;margin:0 0 0 1em}
+.reveal li{margin:.25em 0}
+.reveal blockquote{display:block;width:70%;margin:20px auto;padding:5px 20px;font-style:italic;background:rgba(255,255,255,.05);box-shadow:0 0 2px rgba(0,0,0,.2)}
+.reveal img.logo{width:240px;height:135px;image-rendering:pixelated;border-radius:12px}
+.reveal video{width:560px;height:315px;background:#000;border-radius:12px}
+.reveal .chart{width:820px;height:300px}
+.reveal .progress{position:absolute;display:block;height:3px;width:100%;bottom:0;left:0;z-index:10;background:rgba(0,0,0,.2);color:#42affa}
+.reveal .progress span{display:block;height:100%;width:100%;background:currentColor;transform-origin:0 0;transform:scaleX(0);transition:transform .8s cubic-bezier(.26,.86,.44,.985)}
+.reveal .slide-number{position:absolute;display:block;right:8px;bottom:8px;z-index:31;font-family:Helvetica,sans-serif;font-size:12px;line-height:1;color:#fff;background-color:rgba(0,0,0,.4);padding:5px}
+</style>
+</head>
+<body>
+<div class="reveal">
+  <div class="slides">
+    <section>
+      <h1>Northwind Quarterly</h1>
+      <p>Results for the third quarter, region by region.</p>
+      <img class="logo" alt="Northwind colour bar" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAFZklEQVR4nAXBsQqCQAAA0D7CpcXFxaWlxaXFpaXFxeWWUEQuCY2SQ6QTkaMkJfIIyYy4RYQGndzc3Nz8o96bcYDNwZcHHwG8RfBagHwJnhKgK/CQwX0N0g24KSBWwQUAsgWRAcIdCGxwPgHfAx4GKALuFRxTcMiAnYN9CSwGYAXMHzBaoM84jc21L699BO0taq+Fli+1p6TRlfaQtftaSzfaTdFiVbsAjWy1yNDCnRbY2vmk+Z7mYQ1FmnvVjql2yDQ71/alZjENVpr504xW02ccZHP45eFHgG8RvhYwX8KnBOkKPmR4X8N0A28KjFV4AZBsYWTAcAcDG55P0PeghyGKoHuFxxQeMmjncF9Ci0FYQfMHjRbqM85hc+fLOx/BeYvOa+HkS+cpOXTlPGTnvnbSjXNTnFh1LsAhWycynHDnBLZzPjm+53jYQZHjXp1j6hwyx86dfelYzIGVY/4co3X0GYfYHH159BHQW0SvBcqX6CkhukIPGd3XKN2gm4JiFV0AIlsUGSjcocBG5xPyPeRhhCLkXtExRYcM2Tnal8hiCFbI/CGjRfqMw2yOvzz+CPgt4tcC50v8lDBd4YeM72ucbvBNwbGKLwCTLY4MHO5wYOPzCfse9jBGEXav+JjiQ4btHO9LbDEMK2z+sNFifcYRNidfnnwE8hbJa0HyJXlKhK7IQyb3NUk35KaQWCUXQMiWRAYJdySwyflEfI94mKCIuFdyTMkhI3ZO9iWxGIEVMX/EaIk+4xI2T7588hGSt5i8Fkm+TJ5SQlfJQ07u6yTdJDclidXkAhKyTSIjCXdJYCfnU+J7iYcTFCXuNTmmySFL7DzZl4nFElgl5i8x2kSfcZTN6ZenH4G+Rfpa0HxJnxKlK/qQ6X1N0w29KTRW6QVQsqWRQcMdDWx6PlHfox6mKKLulR5TesiondN9SS1GYUXNHzVaqs+4gs2LL198hOItFq9FkS+Lp1TQVfGQi/u6SDfFTSlitbiAgmyLyCjCXRHYxflU+F7h4QJFhXstjmlxyAo7L/ZlYbECVoX5K4y20GccY3P25dlHYG+RvRYsX7KnxOiKPWR2X7N0w24Ki1V2AYxsWWSwcMcCm51PzPeYhxmKmHtlx5QdMmbnbF8yizFYMfPHjJbpM65m8/rL1x+hfov1a1Hny/op1XRVP+T6vq7TTX1T6litL6Am2zoy6nBXB3Z9PtW+V3u4RlHtXutjWh+y2s7rfVlbrIZVbf5qo631GdewefPlm4/QvMXmtWjyZfOUGrpqHnJzXzfpprkpTaw2F9CQbRMZTbhrArs5nxrfazzcoKhxr80xbQ5ZY+fNvmws1sCqMX+N0Tb6jOvYvPvy3Ufo3mL3WnT5sntKHV11D7m7r7t0092ULla7C+jItouMLtx1gd2dT53vdR7uUNS51+6Ydoess/NuX3YW62DVmb/OaDt9xvVs3n/5/iP0b7F/Lfp82T+lnq76h9zf13266W9KH6v9BfRk20dGH+76wO7Pp973eg/3KOrda39M+0PW23m/L3uL9bDqzV9vtL0+4wY2H7788BGGtzi8FkO+HJ7SQFfDQx7u6yHdDDdliNXhAgayHSJjCHdDYA/n0+B7g4cHFA3udTimwyEb7HzYl4PFBlgN5m8w2kGfcSObj19+/AjjWxxfizFfjk9ppKvxIY/39Zhuxpsyxup4ASPZjpExhrsxsMfzafS90cMjikb3Oh7T8ZCNdj7uy9FiI6xG8zca7ajPuInNpy8/fYTpLU6vxZQvp6c00dX0kKf7eko3002ZYnW6gIlsp8iYwt0U2NP5NPne5OEJRZN7nY7pdMgmO5/25WSxCVaT+ZuMdtL//OVOLuWI++YAAAAASUVORK5CYII=">
+      <aside class="notes">Open with the headline: revenue grew for the fourth quarter in a row.</aside>
+    </section>
+    <section>
+      <section>
+        <h2>Pipeline Health</h2>
+        <svg class="chart" viewBox="0 0 820 300" role="img" aria-label="Pipeline by region">
+          <g fill="#42affa"><rect x="40" y="120" width="140" height="160"/><rect x="240" y="80" width="140" height="200"/><rect x="440" y="30" width="140" height="250"/><rect x="640" y="150" width="140" height="130"/></g>
+          <line x1="20" y1="282" x2="800" y2="282" stroke="#888" stroke-width="3"/>
+        </svg>
+        <aside class="notes">Point at the third bar: that is the new northern region.</aside>
+      </section>
+      <section data-notes="Only go into detail here if someone asks about churn.">
+        <h2>Pipeline Detail</h2>
+        <ul>
+          <li>Renewals up eight percent</li>
+          <li>Two large deals moved to next quarter</li>
+          <li>Churn flat at three percent</li>
+        </ul>
+      </section>
+    </section>
+    <section>
+      <h2>Customer Voices</h2>
+      <blockquote>The new dashboard saved our team a full day every month.</blockquote>
+      <video muted playsinline controls preload="none"></video>
+      <aside class="notes">Read the quote slowly, then pause before the video.</aside>
+    </section>
+    <section>
+      <h2>Thank You</h2>
+      <p>Questions are welcome.</p>
+    </section>
+  </div>
+  <div class="progress"><span></span></div>
+  <div class="slide-number"></div>
+</div>
+<script>
+// A small stand-in for reveal.js: just enough of its behaviour and API for testing a presenter.
+window.Reveal = (function () {
+  'use strict';
+  var HORIZONTAL = '.slides>section', VERTICAL = '.slides>section.present>section', SLIDES = '.slides section';
+  var config = { width: 960, height: 700, margin: 0.04, minScale: 0.2, maxScale: 2.0, center: true, hash: false,
+    keyboard: true, progress: true, slideNumber: 'c/t', viewDistance: 3, display: 'block', transition: 'slide' };
+  var dom = {}, indexh = 0, indexv = 0, currentSlide = null, previousSlide = null, ready = false, scale = 1;
+
+  var all = function (root, sel) { return Array.prototype.slice.call(root.querySelectorAll(sel)); };
+  var clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
+  var getHorizontalSlides = function () { return all(dom.wrapper, HORIZONTAL); };
+  var getVerticalSlides = function () { return all(dom.wrapper, '.slides>section>section'); };
+  var getSlides = function () { return all(dom.wrapper, SLIDES + ':not(.stack)'); };
+  var isVerticalSlide = function (s) { return !!(s && s.parentNode && s.parentNode.matches && s.parentNode.matches('.slides>section')); };
+  var isStack = function (s) { return !!(s && s.classList.contains('stack')); };
+
+  function dispatch(type, data) {
+    var ev = document.createEvent('HTMLEvents');
+    ev.initEvent(type, true, true);
+    for (var k in data) ev[k] = data[k];
+    dom.wrapper.dispatchEvent(ev);
+  }
+  function getPreviousVerticalIndex(stack) {
+    if (stack && stack.classList.contains('stack')) {
+      var name = stack.hasAttribute('data-start-indexv') ? 'data-start-indexv' : 'data-previous-indexv';
+      return parseInt(stack.getAttribute(name) || 0, 10);
+    }
+    return 0;
+  }
+  function updateSlides(selector, index) {
+    var slides = all(dom.wrapper, selector), n = slides.length;
+    if (!n) return 0;
+    index = clamp(index, 0, n - 1);
+    slides.forEach(function (el, i) {
+      el.classList.remove('past', 'present', 'future');
+      el.setAttribute('hidden', '');
+      el.setAttribute('aria-hidden', 'true');
+      if (el.querySelector('section')) el.classList.add('stack');
+      if (i < index) el.classList.add('past');
+      else if (i > index) el.classList.add('future');
+    });
+    var cur = slides[index];
+    cur.classList.add('present');
+    cur.removeAttribute('hidden');
+    cur.removeAttribute('aria-hidden');
+    return index;
+  }
+  function updateVisibility() {
+    var hs = getHorizontalSlides(), vd = config.viewDistance;
+    hs.forEach(function (h, x) {
+      var dx = Math.abs(indexh - x);
+      var vs = all(h, 'section'), oy = getPreviousVerticalIndex(h);
+      h.style.display = dx < vd ? config.display : 'none';
+      vs.forEach(function (v, y) {
+        var dy = x === indexh ? Math.abs(indexv - y) : Math.abs(y - oy);
+        v.style.display = dx + dy < vd ? config.display : 'none';
+      });
+    });
+  }
+  function layout() {
+    if (!dom.wrapper) return;
+    var pw = dom.wrapper.offsetWidth, ph = dom.wrapper.offsetHeight;
+    pw -= pw * config.margin; ph -= ph * config.margin;
+    dom.slides.style.width = config.width + 'px';
+    dom.slides.style.height = config.height + 'px';
+    scale = clamp(Math.min(pw / config.width, ph / config.height), config.minScale, config.maxScale);
+    if (scale === 1) {
+      dom.slides.style.left = dom.slides.style.top = dom.slides.style.bottom = dom.slides.style.right = '';
+      dom.slides.style.transform = '';
+    } else {
+      dom.slides.style.left = '50%'; dom.slides.style.top = '50%';
+      dom.slides.style.bottom = 'auto'; dom.slides.style.right = 'auto';
+      dom.slides.style.transform = 'translate(-50%, -50%) scale(' + scale + ')';
+    }
+    all(dom.wrapper, SLIDES).forEach(function (s) {
+      if (s.style.display === 'none') return;
+      if (config.center) s.style.top = isStack(s) ? '0' : Math.max((config.height - s.scrollHeight) / 2, 0) + 'px';
+      else s.style.top = '';
+    });
+    updateProgress();
+  }
+  function getIndices(slide) {
+    var h = indexh, v = indexv;
+    if (slide) {
+      var vertical = isVerticalSlide(slide), sh = vertical ? slide.parentNode : slide;
+      h = Math.max(getHorizontalSlides().indexOf(sh), 0);
+      v = undefined;
+      if (vertical) v = Math.max(all(slide.parentNode, 'section').indexOf(slide), 0);
+    }
+    return { h: h, v: v, f: undefined };
+  }
+  function getSlidePastCount(slide) {
+    slide = slide || currentSlide;
+    var hs = getHorizontalSlides(), past = 0;
+    for (var i = 0; i < hs.length; i++) {
+      var h = hs[i], vs = all(h, 'section');
+      if (h === slide) return past;
+      if (!vs.length) { past++; continue; }
+      for (var j = 0; j < vs.length; j++) { if (vs[j] === slide) return past; past++; }
+    }
+    return past;
+  }
+  function getTotalSlides() { return getSlides().length; }
+  function getProgress() { var t = getTotalSlides(); return t > 1 ? getSlidePastCount() / (t - 1) : 0; }
+  function updateProgress() {
+    if (dom.bar) dom.bar.style.transform = 'scaleX(' + getProgress() + ')';
+    if (dom.number) dom.number.textContent = (getSlidePastCount() + 1) + '/' + getTotalSlides();
+  }
+  function getSlideNotes(slide) {
+    slide = slide || currentSlide;
+    if (!slide) return null;
+    if (slide.hasAttribute('data-notes')) return slide.getAttribute('data-notes');
+    return all(slide, 'aside.notes').map(function (n) { return n.innerHTML; }).join('\n');
+  }
+  function getHash(slide) {
+    var s = slide || currentSlide, id = s ? s.getAttribute('id') : null, idx = getIndices(slide), url = '/';
+    if (id) return '/' + encodeURIComponent(id);
+    if (idx.h > 0 || idx.v > 0) url += idx.h;
+    if (idx.v > 0) url += '/' + idx.v;
+    return url;
+  }
+  function writeURL() {
+    // As in reveal.js, a deck opened at #/h/v starts there: the address is read before it is written.
+    if (!config.hash || !ready) return;
+    var hash = getHash();
+    if (hash === '/') history.replaceState(null, null, location.pathname + location.search);
+    else history.replaceState(null, null, '#' + hash);
+  }
+  function readURL() {
+    var hash = location.hash, bits = hash.slice(2).split('/'), name = hash.replace(/#\/?/gi, '');
+    if (!/^[0-9]*$/.test(bits[0]) && name.length) {
+      var el = null; try { el = document.getElementById(decodeURIComponent(name)); } catch (e) {}
+      if (el) { var i = getIndices(el); if (i.h !== indexh || i.v !== indexv) slide(i.h, i.v); }
+      return;
+    }
+    var h = parseInt(bits[0], 10) || 0, v = parseInt(bits[1], 10) || 0;
+    if (h !== indexh || v !== indexv) slide(h, v);
+  }
+  function slide(h, v, f, origin) {
+    var hs = getHorizontalSlides();
+    if (!hs.length) return;
+    previousSlide = currentSlide;
+    if (h === undefined) h = indexh;
+    if (v === undefined) v = getPreviousVerticalIndex(hs[clamp(h, 0, hs.length - 1)]);
+    if (previousSlide && previousSlide.parentNode && previousSlide.parentNode.classList.contains('stack')) {
+      previousSlide.parentNode.setAttribute('data-previous-indexv', indexv);
+    }
+    var oldh = indexh, oldv = indexv;
+    indexh = updateSlides(HORIZONTAL, h);
+    indexv = updateSlides(VERTICAL, v);
+    var ch = hs[indexh], cv = all(ch, 'section');
+    currentSlide = cv[indexv] || ch;
+    updateVisibility();
+    layout();
+    var changed = indexh !== oldh || indexv !== oldv || !previousSlide;
+    if (ready && changed) {
+      dispatch('slidechanged', { indexh: indexh, indexv: indexv, previousSlide: previousSlide, currentSlide: currentSlide, origin: origin });
+    }
+    writeURL();
+  }
+  function availableRoutes() {
+    var hs = getHorizontalSlides(), vs = all(dom.wrapper, VERTICAL);
+    return { left: indexh > 0, right: indexh < hs.length - 1, up: indexv > 0, down: indexv < vs.length - 1 };
+  }
+  function left() { if (availableRoutes().left) slide(indexh - 1); }
+  function right() { if (availableRoutes().right) slide(indexh + 1); }
+  function up() { if (availableRoutes().up) slide(indexh, indexv - 1); }
+  function down() { if (availableRoutes().down) slide(indexh, indexv + 1); }
+  function next() { if (availableRoutes().down) down(); else right(); }
+  function prev() {
+    if (availableRoutes().up) { up(); return; }
+    var before = getHorizontalSlides()[indexh - 1];
+    if (before && before.classList.contains('stack')) slide(indexh - 1, all(before, 'section').length - 1);
+    else left();
+  }
+  function onKeyDown(e) {
+    var a = document.activeElement;
+    if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    var handled = true;
+    switch (e.keyCode) {
+      case 80: case 33: prev(); break;                                     // p, Page Up
+      case 78: case 34: next(); break;                                     // n, Page Down
+      case 72: case 37: if (e.shiftKey) slide(0); else left(); break;      // h, ←
+      case 76: case 39: if (e.shiftKey) slide(Number.MAX_VALUE); else right(); break; // l, →
+      case 75: case 38: if (e.shiftKey) slide(indexh, 0); else up(); break; // k, ↑
+      case 74: case 40: if (e.shiftKey) slide(indexh, Number.MAX_VALUE); else down(); break; // j, ↓
+      case 36: slide(0); break;                                            // Home
+      case 35: slide(Number.MAX_VALUE); break;                             // End
+      case 32: if (e.shiftKey) prev(); else next(); break;                 // Space
+      case 70: var d = document.documentElement; if (d.requestFullscreen) d.requestFullscreen(); break; // f
+      default: handled = false;
+    }
+    if (handled && e.preventDefault) e.preventDefault();
+  }
+  function initialize(options) {
+    for (var k in options || {}) config[k] = options[k];
+    dom.wrapper = document.querySelector('.reveal');
+    dom.slides = dom.wrapper.querySelector('.slides');
+    dom.bar = dom.wrapper.querySelector('.progress span');
+    dom.number = dom.wrapper.querySelector('.slide-number');
+    dom.wrapper.parentNode.classList.add('reveal-viewport');
+    dom.wrapper.setAttribute('data-transition-speed', 'default');
+    dom.wrapper.setAttribute('data-background-transition', 'fade');
+    getHorizontalSlides().forEach(function (h) { if (h.querySelector('section')) h.classList.add('stack'); });
+    if (config.keyboard) document.addEventListener('keydown', onKeyDown, false);
+    window.addEventListener('resize', layout, false);
+    window.addEventListener('hashchange', readURL, false);
+    if (config.hash && location.hash) { slide(0, 0); readURL(); } else slide(0, 0);
+    ready = true;
+    dom.wrapper.classList.add('ready');
+    dispatch('ready', { indexh: indexh, indexv: indexv, currentSlide: currentSlide });
+    return Promise.resolve(api);
+  }
+  var api = {
+    initialize: initialize, configure: function (o) { for (var k in o) config[k] = o[k]; layout(); }, sync: layout, layout: layout,
+    slide: slide, left: left, right: right, up: up, down: down, next: next, prev: prev,
+    navigateLeft: left, navigateRight: right, navigateUp: up, navigateDown: down, navigateNext: next, navigatePrev: prev,
+    availableRoutes: availableRoutes, getIndices: getIndices, getSlidePastCount: getSlidePastCount, getProgress: getProgress,
+    getTotalSlides: getTotalSlides, getSlides: getSlides, getHorizontalSlides: getHorizontalSlides, getVerticalSlides: getVerticalSlides,
+    getSlide: function (x, y) { var h = getHorizontalSlides()[x], vs = h ? all(h, 'section') : []; return y !== undefined && vs.length ? vs[y] : (vs[0] || h); },
+    getCurrentSlide: function () { return currentSlide; }, getPreviousSlide: function () { return previousSlide; },
+    getSlideNotes: getSlideNotes, getScale: function () { return scale; }, getConfig: function () { return config; },
+    getRevealElement: function () { return dom.wrapper; }, getSlidesElement: function () { return dom.slides; },
+    isFirstSlide: function () { return indexh === 0 && indexv === 0; },
+    isLastSlide: function () { return !availableRoutes().right && !availableRoutes().down; },
+    isReady: function () { return ready; },
+    getState: function () { return { indexh: indexh, indexv: indexv, indexf: undefined, paused: false, overview: false }; },
+    setState: function (s) { if (s && typeof s === 'object') slide(s.indexh, s.indexv); },
+    on: function (type, fn, capture) { (dom.wrapper || document.querySelector('.reveal')).addEventListener(type, fn, capture); },
+    off: function (type, fn, capture) { (dom.wrapper || document.querySelector('.reveal')).removeEventListener(type, fn, capture); },
+    addEventListener: function (type, fn, capture) { api.on(type, fn, capture); },
+    removeEventListener: function (type, fn, capture) { api.off(type, fn, capture); }
+  };
+  return api;
+})();
+Reveal.initialize({ hash: true, width: 1280, height: 720 });
+</script>
+</body>
+</html>

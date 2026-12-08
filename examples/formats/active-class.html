@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchard planning kickoff</title>
+<!--
+  Regression fixture for Deck Presenter: a generic hand-written or generated deck (README.md in
+  this folder). .deck > .slide, the shown slide has class "active", the others are hidden with
+  opacity and visibility (not display). Slides are 1280x720, scaled to fit. Keys and two
+  buttons move it; the URL never changes. Speaker notes are <aside class="notes"> in the slide.
+-->
+<style>
+  :root { --paper: #F6F3EC; --ink: #1F2A1C; --accent: #C2410C; --muted: #6B7266; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1B1D19; overflow: hidden; }
+  body { font-family: Georgia, "Times New Roman", serif; }
+  .deck { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; background: var(--paper); color: var(--ink);
+    box-shadow: 0 20px 60px rgba(0,0,0,.45); overflow: hidden; transform: translate(-50%, -50%); }
+  .slide { position: absolute; inset: 0; padding: 72px 96px; display: flex; flex-direction: column; gap: 26px;
+    opacity: 0; visibility: hidden; transition: opacity .35s ease, visibility .35s ease; }
+  .slide.active { opacity: 1; visibility: visible; }
+  .eyebrow { font: 600 18px/1 -apple-system, "Helvetica Neue", sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); margin: 0; }
+  .slide h1 { font-size: 78px; line-height: 1.04; margin: 0; }
+  .slide h2 { font-size: 54px; margin: 0; }
+  .slide p, .slide li, .slide td, .slide th { font-size: 27px; line-height: 1.5; }
+  .slide p { margin: 0; color: var(--muted); }
+  .hero { width: 360px; height: 202px; border-radius: 10px; image-rendering: pixelated; margin-top: auto; }
+  .row { display: flex; gap: 48px; align-items: center; }
+  .row svg { width: 420px; height: 260px; flex: none; }
+  .row ul { margin: 0; padding-left: 1.1em; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid #D9D3C4; }
+  th { font-family: -apple-system, "Helvetica Neue", sans-serif; font-size: 20px; color: var(--muted); }
+  .budget { display: grid; grid-template-columns: 560px 1fr; gap: 48px; align-items: center; }
+  .budget video { width: 560px; height: 315px; background: #2A2F27; border-radius: 10px; }
+  aside.notes { display: none; }
+  .nav { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; align-items: center;
+    font: 14px -apple-system, "Helvetica Neue", sans-serif; color: #D7D7D0; }
+  .nav button { width: 34px; height: 34px; border-radius: 17px; border: 0; background: rgba(255,255,255,.12); color: inherit; font-size: 20px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="deck" id="deck">
+  <div class="slide active">
+    <p class="eyebrow">Hillside cooperative</p>
+    <h1>Orchard Planning Kickoff</h1>
+    <p>Twelve rows, three varieties and one season to get the planting right.</p>
+    <img class="hero" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAFZklEQVR4nAXBsQqCQAAA0D7CpcXFxaWlxaXFpaXFxeWWUEQuCY2SQ6QTkaMkJfIIyYy4RYQGndzc3Nz8o96bcYDNwZcHHwG8RfBagHwJnhKgK/CQwX0N0g24KSBWwQUAsgWRAcIdCGxwPgHfAx4GKALuFRxTcMiAnYN9CSwGYAXMHzBaoM84jc21L699BO0taq+Fli+1p6TRlfaQtftaSzfaTdFiVbsAjWy1yNDCnRbY2vmk+Z7mYQ1FmnvVjql2yDQ71/alZjENVpr504xW02ccZHP45eFHgG8RvhYwX8KnBOkKPmR4X8N0A28KjFV4AZBsYWTAcAcDG55P0PeghyGKoHuFxxQeMmjncF9Ci0FYQfMHjRbqM85hc+fLOx/BeYvOa+HkS+cpOXTlPGTnvnbSjXNTnFh1LsAhWycynHDnBLZzPjm+53jYQZHjXp1j6hwyx86dfelYzIGVY/4co3X0GYfYHH159BHQW0SvBcqX6CkhukIPGd3XKN2gm4JiFV0AIlsUGSjcocBG5xPyPeRhhCLkXtExRYcM2Tnal8hiCFbI/CGjRfqMw2yOvzz+CPgt4tcC50v8lDBd4YeM72ucbvBNwbGKLwCTLY4MHO5wYOPzCfse9jBGEXav+JjiQ4btHO9LbDEMK2z+sNFifcYRNidfnnwE8hbJa0HyJXlKhK7IQyb3NUk35KaQWCUXQMiWRAYJdySwyflEfI94mKCIuFdyTMkhI3ZO9iWxGIEVMX/EaIk+4xI2T7588hGSt5i8Fkm+TJ5SQlfJQ07u6yTdJDclidXkAhKyTSIjCXdJYCfnU+J7iYcTFCXuNTmmySFL7DzZl4nFElgl5i8x2kSfcZTN6ZenH4G+Rfpa0HxJnxKlK/qQ6X1N0w29KTRW6QVQsqWRQcMdDWx6PlHfox6mKKLulR5TesiondN9SS1GYUXNHzVaqs+4gs2LL198hOItFq9FkS+Lp1TQVfGQi/u6SDfFTSlitbiAgmyLyCjCXRHYxflU+F7h4QJFhXstjmlxyAo7L/ZlYbECVoX5K4y20GccY3P25dlHYG+RvRYsX7KnxOiKPWR2X7N0w24Ki1V2AYxsWWSwcMcCm51PzPeYhxmKmHtlx5QdMmbnbF8yizFYMfPHjJbpM65m8/rL1x+hfov1a1Hny/op1XRVP+T6vq7TTX1T6litL6Am2zoy6nBXB3Z9PtW+V3u4RlHtXutjWh+y2s7rfVlbrIZVbf5qo631GdewefPlm4/QvMXmtWjyZfOUGrpqHnJzXzfpprkpTaw2F9CQbRMZTbhrArs5nxrfazzcoKhxr80xbQ5ZY+fNvmws1sCqMX+N0Tb6jOvYvPvy3Ufo3mL3WnT5sntKHV11D7m7r7t0092ULla7C+jItouMLtx1gd2dT53vdR7uUNS51+6Ydoess/NuX3YW62DVmb/OaDt9xvVs3n/5/iP0b7F/Lfp82T+lnq76h9zf13266W9KH6v9BfRk20dGH+76wO7Pp973eg/3KOrda39M+0PW23m/L3uL9bDqzV9vtL0+4wY2H7788BGGtzi8FkO+HJ7SQFfDQx7u6yHdDDdliNXhAgayHSJjCHdDYA/n0+B7g4cHFA3udTimwyEb7HzYl4PFBlgN5m8w2kGfcSObj19+/AjjWxxfizFfjk9ppKvxIY/39Zhuxpsyxup4ASPZjpExhrsxsMfzafS90cMjikb3Oh7T8ZCNdj7uy9FiI6xG8zca7ajPuInNpy8/fYTpLU6vxZQvp6c00dX0kKf7eko3002ZYnW6gIlsp8iYwt0U2NP5NPne5OEJRZN7nY7pdMgmO5/25WSxCVaT+ZuMdtL//OVOLuWI++YAAAAASUVORK5CYII=" alt="Colour study for the orchard signage">
+    <aside class="notes">Welcome everyone and thank the volunteers from last spring.</aside>
+  </div>
+  <div class="slide">
+    <h2>Soil and Water</h2>
+    <div class="row">
+      <svg viewBox="0 0 420 260" role="img" aria-label="Soil layers">
+        <rect x="0" y="0" width="420" height="70" fill="#7C9A5B"/>
+        <rect x="0" y="70" width="420" height="90" fill="#8B6B4A"/>
+        <rect x="0" y="160" width="420" height="100" fill="#5E4A37"/>
+        <path d="M60 40 v170 M210 30 v190 M360 45 v160" stroke="#2D6A9F" stroke-width="6" stroke-dasharray="10 8"/>
+      </svg>
+      <ul>
+        <li>Loam on the upper terrace</li>
+        <li>Clay under the lower rows</li>
+        <li>Drip lines on a timer</li>
+      </ul>
+    </div>
+    <aside class="notes">Mention the drainage survey and the two wet corners.</aside>
+  </div>
+  <div class="slide">
+    <h2>Planting Calendar</h2>
+    <table>
+      <tr><th>Month</th><th>Work</th><th>Who</th></tr>
+      <tr><td>March</td><td>Mark rows and dig pits</td><td>Everyone</td></tr>
+      <tr><td>April</td><td>Plant bare-root trees</td><td>Weekend crew</td></tr>
+      <tr><td>May</td><td>Mulch and stake</td><td>Weekday crew</td></tr>
+    </table>
+  </div>
+  <div class="slide">
+    <h2>Budget Snapshot</h2>
+    <div class="budget">
+      <video controls muted playsinline preload="none"></video>
+      <p>Trees, stakes and irrigation come to about two thirds of the grant; the rest is kept for replacements.</p>
+    </div>
+  </div>
+</div>
+<div class="nav"><button id="prev" aria-label="Previous slide">‹</button><span id="counter">1 / 4</span><button id="next" aria-label="Next slide">›</button></div>
+<script>
+(() => {
+  const deck = document.getElementById('deck');
+  const slides = [...deck.querySelectorAll('.slide')];
+  const counter = document.getElementById('counter');
+  let current = Math.max(0, slides.findIndex(s => s.classList.contains('active')));
+
+  function showSlide(n) {
+    if (n < 0 || n >= slides.length || n === current) return;
+    slides[current].classList.remove('active');
+    current = n;
+    slides[current].classList.add('active');
+    counter.textContent = `${current + 1} / ${slides.length}`;
+  }
+  const next = () => showSlide(current + 1);
+  const prev = () => showSlide(current - 1);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); prev(); }
+    else if (e.key === 'Home') showSlide(0);
+    else if (e.key === 'End') showSlide(slides.length - 1);
+  });
+  document.getElementById('next').addEventListener('click', next);
+  document.getElementById('prev').addEventListener('click', prev);
+
+  function fit() {
+    const s = Math.min(innerWidth / 1280, innerHeight / 720);
+    deck.style.transform = `translate(-50%, -50%) scale(${s})`;
+  }
+  window.addEventListener('resize', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

@@ -1,8 +1,9 @@
 /* Deck Presenter
  *
- * Presenter view for HTML decks built on <deck-stage> (the format Claude exports): current
- * slide, next slide, speaker notes, timer, slide strip, audience window. Runs inside the Mac
- * app (a WKWebView, see /macos) or in any browser.
+ * Presenter view for HTML decks: current slide, next slide, speaker notes, timer, slide strip,
+ * audience window. Decks built on <deck-stage> (the format Claude exports) drive it directly;
+ * other decks (reveal.js, Marp, exports from other tools) through the deck adapter. Runs inside
+ * the Mac app (a WKWebView, see /macos) or in any browser.
  *
  * Every view of the deck (current, next, audience) loads the deck from its own URL, so a deck
  * exported as a folder keeps its relative images and videos. All views share the presenter's
@@ -26,9 +27,10 @@ const post = msg => { if (bridge) bridge.postMessage(NONCE ? Object.assign({ non
 
 const THUMB_W = 208, THUMB_MIN = 112, THUMB_MAX = 320, THUMB_GAP = 12;
 const NOTE_SIZES = [12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 56, 64, 72];
-const MIRROR_NOTE = 'This deck does not use the deck stage, so the presenter runs it in mirror mode.\n\n' +
-  'Arrow keys, Page Up / Page Down and Space are sent to both the audience window and the view on the left, ' +
-  'so they move together. Slide numbers, notes, the next-slide preview and the slide strip need a <deck-stage> deck.';
+// Shown in the notes panel in the basic view (internally 'mirror' mode): a page whose slides
+// could not be told apart.
+const MIRROR_NOTE = 'The presenter couldn’t find separate slides in this file, so the slide strip, next slide, notes and ' +
+  'editing aren’t available.\n\nThe arrow keys, Page Up / Page Down and Space move your screen and the audience screen together.';
 
 document.documentElement.classList.toggle('is-native', isNative);
 
@@ -133,6 +135,7 @@ const S = {
 let deck = null;        // { url, name, id }
 let token = 0;          // bumps on every open; async work from an older deck checks it and stops
 let html = null;        // deck source text, for saved copies
+let markupOpen = null;  // an adapted deck's slide its markup marks as on show (-1: none), once its file is read
 let secs = null, dw = 1920, dh = 1080, sig = '', keys = null;
 let edits = {}, orig = {}, fileHidden = [];
 let thumbNodes = {}, thumbVer = {}, thumbSheet = null, thumbCSS = '', thumbLinks = [];
@@ -151,13 +154,25 @@ function set(patch) {
 const docOf = fr => { try { return fr.contentDocument; } catch (e) { return null; } };
 const audienceOpen = () => !!(aw && !aw.closed);
 const audDoc = () => { try { return audienceOpen() ? aw.document : null; } catch (e) { return null; } };
-const stageOf = doc => { try { return doc && doc.querySelector('deck-stage'); } catch (e) { return null; } };
-// Slides are the direct element children of <deck-stage> (usually <section>s).
-const slidesOf = st => st ? [...st.children].filter(el => !/^(TEMPLATE|SCRIPT|STYLE|LINK|META|NOSCRIPT)$/.test(el.tagName)) : [];
+const deckStageIn = doc => { try { return doc && doc.querySelector('deck-stage'); } catch (e) { return null; } };
+// The deck's stage: its <deck-stage>, or for any other deck the slide container the adapter
+// found (see "Deck adapter" below), which offers the same API.
+const stageOf = doc => deckStageIn(doc) || adaptDeck(doc);
+// Slides are the direct element children of <deck-stage> (usually <section>s); an adapted
+// deck lists its own, so overlays inside the container are not counted.
+const slidesOf = st => !st ? [] : (st.__dpAdapter && typeof st.slides === 'function') ? st.slides()
+  : [...st.children].filter(el => !/^(TEMPLATE|SCRIPT|STYLE|LINK|META|NOSCRIPT)$/.test(el.tagName));
 const secsOf = doc => { try { return slidesOf(stageOf(doc)); } catch (e) { return []; } };
 const stageReady = st => !!(st && typeof st.goTo === 'function' && slidesOf(st).length);
 // Tells a Claude deck it is being presented: its own hint overlay and slide rail stay hidden.
-const presenting = doc => { try { doc.defaultView.postMessage({ __omelette_presenting: true }, '*'); } catch (e) {} };
+// An adapted deck's floating chrome (hints, counters, progress bars) is hidden where that is safe;
+// on the audience screen its counter and progress bar stay (see hideChrome).
+const presenting = (doc, audience) => {
+  try { doc.defaultView.postMessage({ __omelette_presenting: true }, '*'); } catch (e) {}
+  const st = doc && doc.__dpAdapt && doc.__dpAdapt.st;
+  if (st) { hideChrome(doc, st, audience); setTimeout(() => hideChrome(doc, st, audience), 1500); }
+  if (audience) syncDeckChrome(doc);
+};
 const noHash = u => String(u || '').split('#')[0];
 const pad = n => String(n).padStart(2, '0');
 const text = (node, v) => { if (node.textContent !== v) node.textContent = v; };
@@ -187,6 +202,638 @@ function getText(url) {
       x.open('GET', url); x.onload = () => res(x.responseText); x.onerror = () => res(null); x.send();
     } catch (e) { res(null); }
   }));
+}
+
+/* ── Deck adapter ─────────────────────────────────────────────────────────────────────────────
+   The full presenter needs three things from a deck: where its slides are, which one is on
+   show, and a way to show another. <deck-stage> decks say so themselves. For any other deck
+   (reveal.js, Marp, remark, impress.js, shower, or an export from another tool) the adapter
+   finds the slide container and gives it the same small API: goTo(i), next(), prev(), index,
+   length, slides() and a 'slidechange' event when the deck moves by itself. Every view
+   (current, next, audience) installs its own, in its own document. A page without
+   recognisable slides keeps the basic view.
+
+   Moving a deck goes through the deck's own code where possible (its API, its URL hash, its
+   keys), so its per-slide scripts still run. The way that works is learned on the first move
+   and checked on every move; only when none works are the slide classes moved directly. */
+const NOT_SLIDE = /^(TEMPLATE|SCRIPT|STYLE|LINK|META|NOSCRIPT|BR|HR|WBR|BASE|TITLE)$/;
+// Classes and attributes that mark the slide on show, and classes that mark the others.
+const ACTIVE_WORDS = new Set(['on', 'active', 'current', 'present', 'is-active', 'is-current', 'is-present', 'selected', 'visible',
+  'is-visible', 'show', 'shown', 'is-shown', 'bespoke-marp-active', 'remark-visible', 'slide-active', 'active-slide', 'current-slide']);
+const ACTIVE_ATTRS = ['aria-current', 'data-active', 'data-current', 'active'];
+const INACTIVE_WORDS = new Set(['past', 'future', 'prev', 'next', 'previous', 'inactive', 'is-past', 'is-future', 'is-prev', 'is-next',
+  'is-inactive', 'hidden', 'is-hidden', 'bespoke-marp-inactive', 'remark-fading']);
+const SLIDEY = /(^|[-_])(slides?|page|step|scene)([-_]|$)/i;
+const DECKY = /(^|[-_\s])(slides?|deck|stage|presentation|reveal|impress|shower|marp|remark|bespoke)([-_\s]|$)/i;
+// Floating chrome a deck draws over its slides: hints, counters, progress bars, its own notes and lists.
+const CHROME = /(^|[-_\s])(hints?|help|bar|progress(bar)?|count(er)?|nav(igation)?|controls?|toolbar|notes?|list|overview|menu|pager|pagination|(page|slide)-?(no|nr|num|number)s?|toc|hud|osc|osd|keys|shortcuts?)($|[-_\s])/i;
+// The part of it meant for whoever presents (key hints, its own notes, slide list or menu): hidden on
+// the audience screen too. The rest (counter, progress bar, controls) is what an audience sees.
+const PRESENTER_CHROME = /(^|[-_\s])(hints?|help|notes?|list|overview|menu|toc|keys|shortcuts?)($|[-_\s])/i;
+// Sizes decks are designed at. A slide scaled to fit its window keeps its layout size.
+const SLIDE_SIZES = [[1920, 1080], [1280, 720], [1024, 768], [960, 700], [960, 540], [1600, 900], [1366, 768], [800, 600], [1024, 576],
+  [1440, 810], [1280, 960], [2560, 1440], [3840, 2160], [1200, 675], [1280, 800], [1440, 900], [1680, 1050], [1920, 1200]];
+const WAIT = {};          // a framework still starting up: look again shortly
+let adaptHint = null;     // the current view's adapter: the other views find the same container
+let adaptLearned = null;  // how the deck moved last ({ strategy, hashForm }), shared by the views
+let synthKeys = 0;        // > 0 while the adapter sends a deck its own keys; the presenter's key handlers let them pass
+const synthetic = e => synthKeys > 0 || !!(e && e.__dpSynth);
+const tagOf = el => String((el && el.tagName) || '').toUpperCase();
+const clsList = el => (el && el.classList) ? [...el.classList] : [];
+const attrOn = (el, a) => el.hasAttribute(a) && el.getAttribute(a) !== 'false';
+const hasTok = (el, t) => t[0] === '@' ? attrOn(el, t.slice(1)) : el.classList.contains(t);
+function setTok(el, t, on) {
+  if (t[0] !== '@') { el.classList.toggle(t, on); return; }
+  const a = t.slice(1);
+  if (on) el.setAttribute(a, a === 'aria-current' ? 'true' : ''); else el.removeAttribute(a);
+}
+function matchSlide(el, f) {
+  if (!el || el.nodeType !== 1 || NOT_SLIDE.test(tagOf(el))) return false;
+  if (f.tag && tagOf(el) !== f.tag) return false;
+  if (f.cls && !el.classList.contains(f.cls)) return false;
+  if (f.attr && !el.hasAttribute(f.attr)) return false;
+  return true;
+}
+const filterSlides = (c, f) => c ? [...c.children].filter(el => matchSlide(el, f || {})) : [];
+// The slides of a container. With `nested` (reveal.js), a child holding slides of its own (a
+// vertical stack) stands for those slides.
+function listSlides(c, f) {
+  const top = filterSlides(c, f);
+  if (!f || !f.nested) return top;
+  const out = [];
+  for (const s of top) { const inner = filterSlides(s, { tag: f.tag }); if (inner.length) out.push(...inner); else out.push(s); }
+  return out;
+}
+// A slide's layout size, transforms ignored. SVG slides (Marp) have no layout box: their viewBox is the slide.
+function sizeOf(el) {
+  if (!el) return { w: 0, h: 0 };
+  if (typeof el.offsetWidth === 'number') return { w: el.offsetWidth, h: el.offsetHeight };
+  try { const vb = el.viewBox && el.viewBox.baseVal; if (vb && vb.width && vb.height) return { w: vb.width, h: vb.height }; } catch (e) {}
+  const r = el.getBoundingClientRect(); return { w: r.width, h: r.height };
+}
+// `loose`: opacity does not count (a slide fading in starts at opacity 0).
+function shownEl(el, w, loose) {
+  if (!el || el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return false;
+  let cs; try { cs = w.getComputedStyle(el); } catch (e) { return false; }
+  return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.visibility !== 'collapse' && (!!loose || !(parseFloat(cs.opacity) < 0.05));
+}
+// The slides on show (their places): the one fully shown, else the one shown at all, else every one shown.
+function onShow(ss, w) {
+  const pick = loose => { const out = []; ss.forEach((s, k) => { if (shownEl(s, w, loose)) out.push(k); }); return out; };
+  const strict = pick(false);
+  if (strict.length === 1) return strict;
+  const loose = pick(true);
+  return loose.length === 1 ? loose : strict;
+}
+function hiddenBy(el, how) {
+  const st = el.style || {};
+  return how === 'hidden' ? el.hasAttribute('hidden') : how === 'aria' ? el.getAttribute('aria-hidden') === 'true'
+    : how === 'display' ? st.display === 'none' : how === 'visibility' ? st.visibility === 'hidden' : how === 'opacity' ? st.opacity === '0' : false;
+}
+function isSlideSize(s, r) {
+  if (SLIDE_SIZES.some(([a, b]) => Math.abs(s.w - a) <= 2 && Math.abs(s.h - b) <= 2)) return true;
+  const ar = s.w / s.h, scaled = !!(r && r.width > 0 && Math.abs(r.width / s.w - 1) > 0.03);
+  return scaled && s.w >= 640 && ar >= 1.25 && ar <= 2.0;
+}
+
+// Slide frameworks with a known layout. Each finds its container, or WAIT while it starts up.
+const FRAMEWORKS = [
+  { kind: 'reveal',
+    find(doc, w) {
+      const c = doc.querySelector('.reveal .slides'), R = w.Reveal;
+      if (!c || !R || typeof R.slide !== 'function') return null;
+      if (typeof R.isReady === 'function' && !R.isReady()) return WAIT;
+      return { el: c, filter: { tag: 'SECTION', nested: true } };
+    },
+    active: ['present'],
+    // Each slide by its place: horizontal, and vertical inside a stack.
+    go(w, i, ss) { const p = revealPlace(ss[i]); if (!p) return false; w.Reveal.slide(p.h, p.v); },
+    index(w, ss) {
+      const R = w.Reveal, cur = typeof R.getCurrentSlide === 'function' ? R.getCurrentSlide() : null, k = cur ? ss.indexOf(cur) : -1;
+      if (k >= 0) return k;
+      const x = R.getIndices && R.getIndices();
+      return x && typeof x.h === 'number' ? ss.findIndex(s => { const p = revealPlace(s); return p && p.h === x.h && p.v === (x.v || 0); }) : -1;
+    },
+    listen(w, soon) { if (typeof w.Reveal.on === 'function') w.Reveal.on('slidechanged', soon); },
+    size(w) { const c = w.Reveal.getConfig && w.Reveal.getConfig(); return c && +c.width > 0 && +c.height > 0 ? { w: +c.width, h: +c.height } : null; },
+    // Slides centred vertically (reveal's default): each gets its own top, from its height.
+    center(w) { const c = w.Reveal.getConfig && w.Reveal.getConfig(); return !c || c.center !== false; },
+    notes(w, s) { return typeof w.Reveal.getSlideNotes === 'function' ? plainText(w.Reveal.getSlideNotes(s) || '') : ''; } },
+  { kind: 'impress',
+    find(doc, w) {
+      const root = doc.getElementById('impress'), step = root && root.querySelector('.step');
+      if (!step || doc.body.classList.contains('impress-not-supported')) return null;
+      // impress.js moves the steps into a canvas of its own when it starts.
+      if (typeof w.impress === 'function' && !doc.body.classList.contains('impress-enabled')) return WAIT;
+      return { el: step.parentElement, filter: { cls: 'step' }, source: '#impress' };
+    },
+    active: ['active'],
+    go(w, i, ss) { w.impress().goto(ss[i]); },
+    listen(w, soon) { w.document.addEventListener('impress:stepenter', soon, true); } },
+  { kind: 'marp',
+    find(doc) {
+      const s = doc.querySelector('svg[data-marpit-svg]'), c = s && s.parentElement;
+      // The bespoke template shows one slide at a time; a plain export stacks them all.
+      return c ? { el: c, filter: { tag: 'SVG', attr: 'data-marpit-svg' }, scroll: !c.querySelector(':scope > .bespoke-marp-active') } : null;
+    },
+    active: ['bespoke-marp-active'],
+    notes(w, s, i, doc) { const n = doc.querySelector('.bespoke-marp-note[data-index="' + i + '"]'); return n ? n.textContent.trim() : ''; } },
+  { kind: 'remark',
+    find(doc) {
+      const c = doc.querySelector('.remark-slides-area');
+      return c && c.querySelector(':scope > .remark-slide-container') ? { el: c, filter: { cls: 'remark-slide-container' } } : null;
+    },
+    active: ['remark-visible'],
+    // remark.create() hands back the slideshow; decks usually keep it as `slideshow`. Otherwise the hash works.
+    go(w, i) { if (!w.slideshow || typeof w.slideshow.gotoSlide !== 'function') return false; w.slideshow.gotoSlide(i + 1); } },
+  { kind: 'shower',
+    find(doc) {
+      const c = doc.querySelector('.shower');
+      return c && c.querySelector(':scope > .slide') ? { el: c, filter: { cls: 'slide' } } : null;
+    },
+    active: ['active'] }
+];
+
+function revealPlace(s) {
+  if (!s || !s.parentElement) return null;
+  const secs = el => [...el.children].filter(x => tagOf(x) === 'SECTION');
+  const p = s.parentElement, stack = tagOf(p) === 'SECTION';
+  const top = stack ? p : s;
+  return { h: secs(top.parentElement).indexOf(top), v: stack ? secs(p).indexOf(s) : 0 };
+}
+
+// Finds the deck's slide container and installs the adapter on it. The result is kept on the
+// document; a failed look is repeated at most every 400 ms.
+function adaptDeck(doc) {
+  try {
+    if (!doc || !doc.body || !doc.defaultView) return null;
+    const c = doc.__dpAdapt;
+    if (c && c.st && c.st.isConnected) return c.st;
+    if (doc.readyState !== 'complete') return null; // the deck's own scripts run first
+    if (c && !c.st && Date.now() - c.at < 400) return null;
+    let st = null;
+    // A Claude deck, or a bundle still unpacking one, is left to its <deck-stage>.
+    const ce = doc.defaultView.customElements;
+    const claude = !!(doc.querySelector('deck-stage, x-import, script[type="__bundler/template"]') || (ce && ce.get('deck-stage')));
+    if (!claude) st = (adaptHint && fromHint(doc, adaptHint)) || detectDeck(doc);
+    doc.__dpAdapt = { st, at: Date.now() };
+    return st;
+  } catch (e) { return null; }
+}
+// Another view of the same deck: the same container, found the way the first view found it.
+function fromHint(doc, h) {
+  const w = doc.defaultView, f = FRAMEWORKS.find(x => x.kind === h.kind);
+  let r = null;
+  if (f) { r = f.find(doc, w); if (r === WAIT) return null; }
+  else { let el = null; try { el = doc.querySelector(h.containerSelector); } catch (e) {} r = el && { el, filter: h.slideFilter, scroll: h.scroll }; }
+  if (!r || listSlides(r.el, r.filter).length < 2) return null;
+  return installShim(doc, r.el, Object.assign({ kind: h.kind }, r), f || null);
+}
+function detectDeck(doc) {
+  const w = doc.defaultView;
+  for (const f of FRAMEWORKS) {
+    let r = null; try { r = f.find(doc, w); } catch (e) {}
+    if (r === WAIT) return null;
+    if (r && listSlides(r.el, r.filter).length) return installShim(doc, r.el, Object.assign({ kind: f.kind }, r), f);
+  }
+  const g = findSlides(doc, w);
+  return g ? installShim(doc, g.el, g, null) : null;
+}
+
+// Generic decks: a container whose children are slides of one kind (the same tag, or a shared
+// class such as "slide"), slide-sized, and either shown one at a time or stacked for scrolling.
+function findSlides(doc, w) {
+  const vw = w.innerWidth || 0, vh = w.innerHeight || 0;
+  let scrolls = false;
+  try {
+    const se = doc.scrollingElement || doc.documentElement, clip = /hidden|clip/;
+    scrolls = !!vh && se.scrollHeight > vh * 1.6 && !clip.test(w.getComputedStyle(doc.documentElement).overflowY) && !clip.test(w.getComputedStyle(doc.body).overflowY);
+  } catch (e) {}
+  const ctx = { doc, w, vw, vh, area: vw * vh, scrolls };
+  const skip = /^(UL|OL|NAV|MENU|TABLE|TBODY|THEAD|TFOOT|TR|SELECT|DL|FORM|FIELDSET|DETAILS|SVG|PICTURE|VIDEO|AUDIO|CANVAS|IFRAME|P|SPAN|A|BUTTON|LABEL|PRE|CODE)$/;
+  let best = null, seen = 0;
+  const queue = [[doc.body, 0]];
+  while (queue.length && seen < 3000) {
+    const [el, depth] = queue.shift(); seen++;
+    const kids = [...el.children].filter(k => !NOT_SLIDE.test(tagOf(k)));
+    if (kids.length >= 2 && !skip.test(tagOf(el)) && el.getAttribute('role') !== 'tablist') {
+      for (const g of slideGroups(kids)) {
+        const c = rateGroup(el, g, ctx);
+        if (c && (!best || c.score >= best.score)) best = c; // a tie goes to the deeper container
+      }
+    }
+    if (depth < 6) for (const k of kids) if (k.firstElementChild && !skip.test(tagOf(k))) queue.push([k, depth + 1]);
+  }
+  return best;
+}
+// Children that could be the slides: those sharing a slide-like class, those of one tag, and the
+// biggest set sharing any class (for containers that hold other elements of the same tag).
+function slideGroups(kids) {
+  const out = [], byTag = new Map(), byCls = new Map();
+  const add = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(v); };
+  for (const k of kids) {
+    add(byTag, tagOf(k), k);
+    for (const c of clsList(k)) if (!ACTIVE_WORDS.has(c) && !INACTIVE_WORDS.has(c)) add(byCls, c, k);
+  }
+  for (const [c, list] of byCls) if (list.length >= 2 && SLIDEY.test(c)) out.push({ list, filter: { cls: c }, named: true });
+  for (const [t, list] of byTag) {
+    if (list.length < 2) continue;
+    const named = SLIDEY.test(t) || list.every(k => clsList(k).some(c => SLIDEY.test(c)));
+    out.push({ list, filter: { tag: t }, named });
+  }
+  let big = null;
+  for (const [c, list] of byCls) if (list.length >= 2 && !SLIDEY.test(c) && (!big || list.length > big[1].length)) big = [c, list];
+  if (big) out.push({ list: big[1], filter: { cls: big[0] }, named: false });
+  return out;
+}
+function rateGroup(el, g, ctx) {
+  const { list, filter } = g, w = ctx.w, n = list.length;
+  if (list.some(k => /^(tab|tabpanel|listitem|option|menuitem)$/.test(k.getAttribute('role') || '') || tagOf(k) === 'LI')) return null;
+  const sizes = list.map(sizeOf), big = s => s.w >= 300 && s.h >= 160;
+  if (!sizes.some(big)) return null;
+  const on = onShow(list, w), vis = on.length;
+  const named = g.named || DECKY.test((el.id || '') + ' ' + (el.getAttribute('class') || ''));
+  // Elements that each have an id of their own, share no class and differ in size are parts of a
+  // page (a stage, a counter, a progress bar), not slides.
+  const shared = clsList(list[0]).some(c => list.every(k => k.classList.contains(c)));
+  const laid = sizes.filter(z => z.w > 0 && z.h > 0);
+  const uniform = laid.every(z => Math.abs(z.w - laid[0].w) <= 2 && Math.abs(z.h - laid[0].h) <= 2);
+  const parts = !filter.cls && !shared && !uniform && list.every(k => k.id);
+  let score = (named ? 2 : 0) + (n >= 3 ? 1 : 0) - (parts ? 3 : 0);
+  if (vis === 1) {
+    // One slide on show, the others hidden.
+    const k = on[0], v = list[k], s = sizes[k];
+    if (!big(s) || s.w / s.h < 0.5 || s.w / s.h > 3.5) return null;
+    const r = v.getBoundingClientRect(), cover = ctx.area ? (r.width * r.height) / ctx.area : 0;
+    const fixed = isSlideSize(s, r);
+    const marked = clsList(v).some(c => ACTIVE_WORDS.has(c)) || ACTIVE_ATTRS.some(a => attrOn(v, a));
+    // Something has to say "slides": a slide's design size, slide-like names, or a class that marks the one on show.
+    if (!fixed && !named && !marked) return null;
+    if (!fixed && cover < 0.45) return null;
+    score += (fixed ? 3 : 0) + (cover >= 0.7 ? 2 : 0) + (marked ? 1 : 0) - (ctx.scrolls ? 3 : 0);
+    return score >= 4 ? { el, filter, scroll: false, kind: 'generic', score, n } : null;
+  }
+  if (list.every(k => shownEl(k, w, true))) {
+    // Every slide shown, stacked one below the other, about a screen each: a scrolling deck.
+    const rects = list.map(k => k.getBoundingClientRect());
+    for (let j = 1; j < n; j++) if (rects[j].top < rects[j - 1].bottom - 4) return null;
+    if (!sizes.every(big)) return null;
+    const tall = !!ctx.vh && sizes.every(s => s.h >= ctx.vh * 0.8 && (!ctx.vw || s.w >= ctx.vw * 0.6));
+    const same = sizes.every(s => Math.abs(s.w - sizes[0].w) < 2 && Math.abs(s.h - sizes[0].h) < 2);
+    const fixed = same && sizes.every((s, j) => isSlideSize(s, rects[j]));
+    let snap = false;
+    try { snap = [el, ctx.doc.documentElement, ctx.doc.body].some(x => { const v = w.getComputedStyle(x).scrollSnapType; return !!v && v !== 'none'; }); } catch (e) {}
+    if (!snap && !named && !fixed) return null;
+    if (!tall && !fixed) return null;
+    score += (snap ? 3 : 0) + (fixed ? 3 : 0) + (tall ? 1 : 0);
+    return score >= 4 ? { el, filter, scroll: true, kind: 'scroll', score, n } : null;
+  }
+  return null;
+}
+
+// What sets the slide on show apart: classes or attributes it alone has (on, active, present…),
+// classes all the others have (past, future, hidden…), or how the others are hidden.
+function learnMarks(ss, w) {
+  const m = { on: [], off: [], hideBy: [] };
+  const vis = onShow(ss, w);
+  if (vis.length !== 1 || ss.length < 2) return m;
+  const v = ss[vis[0]], others = ss.filter(s => s !== v);
+  m.on = clsList(v).filter(c => ACTIVE_WORDS.has(c) && others.every(o => !o.classList.contains(c)));
+  for (const a of ACTIVE_ATTRS) if (attrOn(v, a) && others.every(o => !attrOn(o, a))) m.on.push('@' + a);
+  m.off = clsList(others[0]).filter(c => INACTIVE_WORDS.has(c) && !v.classList.contains(c) && others.every(o => o.classList.contains(c)));
+  for (const h of ['hidden', 'aria', 'display', 'visibility', 'opacity']) if (!hiddenBy(v, h) && others.every(o => hiddenBy(o, h))) m.hideBy.push(h);
+  return m;
+}
+const hasMarks = m => !!(m.on.length || m.off.length || m.hideBy.length);
+function markedIndex(ss, m) {
+  if (m.on.length) { const k = ss.findIndex(s => m.on.every(t => hasTok(s, t))); if (k >= 0) return k; }
+  const only = test => { const ks = []; ss.forEach((s, k) => { if (test(s)) ks.push(k); }); return ks.length === 1 ? ks[0] : -1; };
+  if (m.off.length) { const k = only(s => !m.off.some(t => s.classList.contains(t))); if (k >= 0) return k; }
+  for (const h of m.hideBy) { const k = only(s => !hiddenBy(s, h)); if (k >= 0) return k; }
+  return -1;
+}
+
+function installShim(doc, el, info, prof) {
+  const w = doc.defaultView, filter = info.filter || {};
+  const sh = { doc, w, el, prof, scroll: !!info.scroll, last: -1, busy: 0, strategy: '', fails: 0, hashForm: '', bad: {} };
+  sh.slides = () => listSlides(el, filter);
+  const ss = sh.slides();
+  if (!ss.length) return null;
+  if (sh.scroll && !doc.getElementById('deck-presenter-scrollbars')) {
+    // The presenter moves a scrolling deck itself: its scroll bars (always shown with a mouse
+    // attached, or with overflow: scroll) would sit over the slides in every view, the audience's too.
+    const st = doc.createElement('style'); st.id = 'deck-presenter-scrollbars';
+    st.textContent = 'html,body{scrollbar-width:none!important}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';
+    (doc.head || doc.documentElement).appendChild(st);
+    // WebKit keeps a scroll bar it already drew until the page stops and starts scrolling again.
+    for (const x of [doc.documentElement, doc.body]) {
+      if (!x) continue;
+      const was = x.style.getPropertyValue('overflow'), pr = x.style.getPropertyPriority('overflow');
+      x.style.setProperty('overflow', 'hidden', 'important'); void x.offsetWidth;
+      if (was) x.style.setProperty('overflow', was, pr); else x.style.removeProperty('overflow');
+      if (!x.getAttribute('style')) x.removeAttribute('style');
+      void x.offsetWidth;
+    }
+  }
+  sh.marks = prof && prof.active ? { on: prof.active.slice(), off: [], hideBy: [] } : learnMarks(ss, w);
+  sh.desc = { kind: info.kind || (sh.scroll ? 'scroll' : 'generic'), containerSelector: selectorFor(el), sourceSelector: info.source || '',
+    slideFilter: filter, activeTokens: sh.marks.on.slice(), inactiveTokens: sh.marks.off.slice(), hideBy: sh.marks.hideBy.slice(), size: null, strategy: '',
+    scroll: sh.scroll, chain: chainOf(el), shownDisplay: '', center: false };
+  // How the deck shows its slide on show when it hides the others with display: none ('flex', say),
+  // so a slide shown by the presenter (a thumbnail, a moved mark) keeps its layout.
+  { const on = onShow(ss, w), v = on.length === 1 ? ss[on[0]] : null; if (v && v.style.display !== 'none') sh.desc.shownDisplay = v.style.display; }
+  if (prof && prof.center) { try { sh.desc.center = !!prof.center(w); } catch (e) {} }
+  const def = (k, v) => { try { Object.defineProperty(el, k, Object.assign({ configurable: true }, v)); } catch (e) {} };
+  def('__dpAdapter', { value: sh.desc });
+  def('__dpShim', { value: sh });
+  def('goTo', { value: i => shimGo(sh, i), writable: true });
+  def('next', { value: () => shimStep(sh, 1), writable: true });
+  def('prev', { value: () => shimStep(sh, -1), writable: true });
+  def('index', { get: () => shimIndex(sh) });
+  def('length', { get: () => sh.slides().length });
+  def('slides', { value: () => sh.slides(), writable: true });
+  sh.last = shimIndex(sh);
+  sh.desc.size = shimSize(sh);
+  watchShim(sh);
+  return el;
+}
+function shimIndex(sh) {
+  const ss = sh.slides(), n = ss.length;
+  if (!n) return -1;
+  const p = sh.prof;
+  if (p && p.index) { try { const k = p.index(sh.w, ss); if (k >= 0 && k < n) return k; } catch (e) {} }
+  if (sh.scroll) {
+    let best = 0, bd = Infinity;
+    ss.forEach((s, k) => { const d = Math.abs(s.getBoundingClientRect().top); if (d < bd) { bd = d; best = k; } });
+    return best;
+  }
+  const k = markedIndex(ss, sh.marks);
+  if (k >= 0) return k;
+  const vis = onShow(ss, sh.w);
+  if (vis.length === 1) {
+    // Nothing marked it yet (the first slide may have no class of its own): learn from this one.
+    if (!hasMarks(sh.marks) && !p) {
+      const m = learnMarks(ss, sh.w);
+      if (hasMarks(m)) { sh.marks = m; sh.desc.activeTokens = m.on.slice(); sh.desc.inactiveTokens = m.off.slice(); sh.desc.hideBy = m.hideBy.slice(); }
+    }
+    return vis[0];
+  }
+  if (vis.includes(sh.last)) return sh.last; // part-way through a transition
+  if (vis.length) return vis[0];
+  return sh.last >= 0 && sh.last < n ? sh.last : 0;
+}
+function shimSize(sh) {
+  try { const s = sh.prof && sh.prof.size && sh.prof.size(sh.w); if (s) return s; } catch (e) {}
+  const ss = sh.slides(), s = sizeOf(ss[Math.max(0, sh.last)] || ss[0]);
+  return s.w >= 100 && s.h >= 60 ? { w: Math.round(s.w), h: Math.round(s.h) } : { w: 1920, h: 1080 };
+}
+// Ways to show slide i, each checked by reading the index back.
+const MOVES = {
+  api(sh, i) {
+    const p = sh.prof; if (!p || !p.go) return false;
+    if (p.go(sh.w, i, sh.slides()) === false) return false;
+    return shimIndex(sh) === i;
+  },
+  // The deck's own address: #3 (counting from 1), #2 (from 0) or #/2. The address is changed in
+  // place and the deck told, so no history entries pile up and the check is immediate.
+  hash(sh, i) {
+    const w = sh.w, was = String(w.location.href), base = was.split('#')[0];
+    const pref = sh.hashForm || (adaptLearned && adaptLearned.hashForm) || '';
+    for (const f of pref ? [pref] : ['n1', 'n0', 'slash']) {
+      fireHash(w, base + (f === 'n1' ? '#' + (i + 1) : f === 'n0' ? '#' + i : '#/' + i));
+      if (shimIndex(sh) === i) { sh.hashForm = f; return true; }
+    }
+    try { if (String(w.location.href) !== was) w.history.replaceState(w.history.state, '', was); } catch (e) {}
+    return false;
+  },
+  // The deck's own keys: Home, End, or the arrows one step at a time. A press that does not move
+  // the slide (a build step) is allowed a few times.
+  keys(sh, i) {
+    const n = sh.slides().length;
+    let cur = shimIndex(sh);
+    if (cur === i) return true;
+    if (i === 0 || i === n - 1) { press(sh, i === 0 ? 'Home' : 'End'); cur = shimIndex(sh); if (cur === i) return true; }
+    const dir = i > cur ? 1 : -1;
+    let left = Math.abs(i - cur) * 3 + 6, stall = 0;
+    while (cur !== i && left-- > 0) {
+      press(sh, dir > 0 ? 'ArrowRight' : 'ArrowLeft');
+      const k = shimIndex(sh);
+      if (k === cur) { if (++stall >= 4) break; continue; }
+      stall = 0;
+      if (dir > 0 ? k > i : k < i) break;
+      cur = k;
+    }
+    return shimIndex(sh) === i;
+  },
+  // Last resort: move the marks (class, hidden attribute or inline style) by hand.
+  class(sh, i) {
+    const m = sh.marks; if (!hasMarks(m)) return false;
+    const ss = sh.slides();
+    ss.forEach((s, k) => {
+      const on = k === i;
+      m.on.forEach(t => setTok(s, t, on));
+      m.off.forEach(t => s.classList.toggle(t, !on));
+      m.hideBy.forEach(h => {
+        if (h === 'hidden') s.toggleAttribute('hidden', !on);
+        else if (h === 'aria') s.setAttribute('aria-hidden', on ? 'false' : 'true');
+        else if (h === 'display') { if (!on) s.style.display = 'none'; else if (sh.desc.shownDisplay) s.style.display = sh.desc.shownDisplay; else s.style.removeProperty('display'); }
+        else if (h === 'visibility') s.style.visibility = on ? '' : 'hidden';
+        else if (h === 'opacity') s.style.opacity = on ? '' : '0';
+      });
+    });
+    return shimIndex(sh) === i && shownEl(ss[i], sh.w, true);
+  },
+  scroll(sh, i) {
+    const s = sh.slides()[i]; if (!s) return false;
+    // Straight there, whatever the deck's scroll-behavior, so the check below sees where it landed.
+    const els = [sh.doc.documentElement, sh.doc.body, sh.el].filter(x => x && x.style), was = els.map(x => x.style.scrollBehavior);
+    els.forEach(x => { x.style.scrollBehavior = 'auto'; });
+    try { s.scrollIntoView({ block: 'start', inline: 'nearest' }); } finally { els.forEach((x, k) => { x.style.scrollBehavior = was[k]; }); }
+    return shimIndex(sh) === i;
+  }
+};
+function fireHash(w, url) {
+  const old = String(w.location.href);
+  try { w.history.replaceState(w.history.state, '', url); } catch (e) { return; }
+  let ev; try { ev = new w.HashChangeEvent('hashchange', { oldURL: old, newURL: url }); } catch (e) { ev = new w.Event('hashchange'); }
+  w.dispatchEvent(ev);
+}
+function press(sh, key) {
+  const w = sh.w, doc = sh.doc, a = doc.activeElement;
+  const target = a && a !== doc.body && a !== doc.documentElement && !typingHere(a) ? a : (doc.body || doc.documentElement);
+  const code = { ArrowRight: 39, ArrowLeft: 37, Home: 36, End: 35 }[key] || 0;
+  synthKeys++;
+  try {
+    for (const type of ['keydown', 'keyup']) {
+      let ev; try { ev = new w.KeyboardEvent(type, { key, code: key, bubbles: true, cancelable: true, composed: true }); } catch (e) { return; }
+      try { Object.defineProperty(ev, 'keyCode', { get: () => code }); Object.defineProperty(ev, 'which', { get: () => code }); } catch (e) {}
+      ev.__dpSynth = true;
+      target.dispatchEvent(ev);
+    }
+  } finally { synthKeys--; }
+}
+function shimGo(sh, i) {
+  const n = sh.slides().length; if (!n) return;
+  i = clamp(Math.round(+i) || 0, 0, n - 1);
+  if (shimIndex(sh) === i && !sh.scroll) { report(sh, 'api'); return; }
+  // The way learned first (by this view, else by another view of the deck), then the others.
+  // Moving the classes by hand is always the last resort: it skips the deck's own code.
+  const learned = sh.strategy || (adaptLearned && adaptLearned.strategy) || '';
+  const all = sh.scroll ? ['scroll'] : ['api', 'hash', 'keys', 'class'];
+  const order = learned && learned !== 'class' && all.includes(learned) ? [learned, ...all.filter(s => s !== learned)] : all;
+  let used = '';
+  sh.busy++;
+  try {
+    for (const s of order) {
+      // A way that failed twice in a row on this view is not tried again before the last resort.
+      if (s !== 'class' && (sh.bad[s] || 0) >= 2 && s !== learned) continue;
+      let ok = false; try { ok = !!MOVES[s](sh, i); } catch (e) { ok = false; }
+      if (ok) { used = s; sh.bad[s] = 0; break; }
+      sh.bad[s] = (sh.bad[s] || 0) + 1;
+    }
+  } finally { sh.busy--; }
+  // Learned once; another way takes over only when the learned one keeps failing.
+  if (used && used !== sh.strategy) { if (!sh.strategy || ++sh.fails >= 2) { sh.strategy = used; sh.fails = 0; } }
+  else if (used) sh.fails = 0;
+  if (sh.strategy) {
+    sh.desc.strategy = sh.strategy;
+    if (sh.strategy !== 'class') adaptLearned = { strategy: sh.strategy, hashForm: sh.hashForm || (adaptLearned && adaptLearned.hashForm) || '' };
+  }
+  report(sh, 'api');
+}
+function shimStep(sh, dir) {
+  const ss = sh.slides(); let k = shimIndex(sh) + dir;
+  while (k >= 0 && k < ss.length && ss[k].hasAttribute('data-deck-skip')) k += dir;
+  if (k >= 0 && k < ss.length) shimGo(sh, k);
+}
+// The same event <deck-stage> sends. reason 'api' when the presenter moved it, 'deck' when the
+// deck moved itself (a click, its own keys), which the presenter follows.
+function report(sh, reason) {
+  const k = shimIndex(sh);
+  if (k < 0 || k === sh.last) return;
+  const prev = sh.last, ss = sh.slides();
+  sh.last = k;
+  const v = ss[k].style && ss[k].style.display;
+  if (v && v !== 'none') sh.desc.shownDisplay = v;
+  let ev; try { ev = new sh.w.CustomEvent('slidechange', { detail: { index: k, previousIndex: prev, total: ss.length, slide: ss[k], reason } }); } catch (e) { return; }
+  sh.el.dispatchEvent(ev);
+}
+// The deck moving by itself: the slides' classes and visibility, the address, scrolling. Checked
+// once per frame at most.
+function watchShim(sh) {
+  const w = sh.w;
+  let queued = false;
+  const check = () => { queued = false; if (!sh.busy && sh.el.isConnected) report(sh, 'deck'); };
+  const soon = () => {
+    if (queued) return;
+    queued = true;
+    let done = false; const run = () => { if (!done) { done = true; check(); } };
+    try { w.requestAnimationFrame(run); } catch (e) {}
+    setTimeout(run, 100); // a window in the background gets no frames
+  };
+  const attrs = { attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'aria-current'] };
+  const mo = new MutationObserver(recs => { if (recs.some(r => r.type === 'childList')) observe(); soon(); });
+  const observe = () => { mo.disconnect(); mo.observe(sh.el, { childList: true }); for (const s of sh.slides()) mo.observe(s, attrs); };
+  observe();
+  w.addEventListener('hashchange', soon);
+  if (sh.scroll) {
+    // A scrolling deck reports a move only once the scroll (and its snap) has come to rest: pulling
+    // the page to a slide mid-gesture makes the rest of the gesture carry on to the slide after.
+    let rest = 0;
+    const settled = () => { clearTimeout(rest); rest = setTimeout(soon, 160); };
+    w.addEventListener('scroll', settled, true);
+    w.addEventListener('scrollend', soon, true);
+    // A new size for the view (window, full screen, the presenter's layout) keeps the slide it
+    // showed: the browser clamps or re-snaps the scroll position to another slide otherwise.
+    w.addEventListener('resize', () => {
+      if (sh.busy || sh.last < 0) return;
+      sh.busy++; try { MOVES.scroll(sh, sh.last); } finally { sh.busy--; }
+    });
+  }
+  if (sh.prof && sh.prof.listen) { try { sh.prof.listen(w, soon); } catch (e) {} }
+}
+// A selector that finds the same container in the deck's file: its id, else a path of tags and
+// first classes (classes a framework adds later come after the deck's own).
+function selectorFor(el) {
+  const doc = el.ownerDocument, esc = s => (window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/([^\w-])/g, '\\$1'));
+  if (el === doc.body) return 'body';
+  const parts = [];
+  for (let n = el; n && n !== doc.body && n !== doc.documentElement; n = n.parentElement) {
+    if (n.id) {
+      const sel = '#' + esc(n.id);
+      let one = false; try { one = doc.querySelectorAll(sel).length === 1; } catch (e) {}
+      if (one) { parts.unshift(sel); return parts.join(' > '); }
+    }
+    const c = clsList(n).find(x => !ACTIVE_WORDS.has(x) && !INACTIVE_WORDS.has(x));
+    let part = n.tagName.toLowerCase() + (c ? '.' + esc(c) : '');
+    const par = n.parentElement;
+    if (par && [...par.children].filter(x => { try { return x.matches(part); } catch (e) { return false; } }).length > 1) {
+      part += ':nth-of-type(' + ([...par.children].filter(x => x.tagName === n.tagName).indexOf(n) + 1) + ')';
+    }
+    parts.unshift(part);
+  }
+  return 'body > ' + parts.join(' > ');
+}
+// The container's ancestors below <body> (and the container), so thumbnails can rebuild them and
+// the deck's own selectors (#stage > section, .reveal .slides > section) still match.
+function chainOf(el) {
+  const out = [], doc = el.ownerDocument;
+  for (let n = el; n && n !== doc.body && n !== doc.documentElement; n = n.parentElement) {
+    const attrs = [];
+    for (const a of n.attributes) if (/^(data-|aria-|role$|lang$|dir$)/.test(a.name) && !/^data-dp-/.test(a.name)) attrs.push([a.name, a.value]);
+    const tag = n.tagName.toLowerCase();
+    out.unshift({ tag: /^[a-z][a-z0-9-]*$/.test(tag) && !/^(script|style|iframe|object|embed|link|meta|template|slot|svg|math)$/.test(tag) ? tag : 'div',
+      id: n.id || '', cls: n.getAttribute('class') || '', attrs });
+  }
+  return out;
+}
+// The deck's own floating chrome (hint bubbles, slide counters, progress bars, its own notes or
+// slide list) is hidden in the presenter's views when that is safe: a fixed or absolutely placed
+// element beside the slides (in their container or around it), named like chrome, holding no slide.
+// The audience screen keeps the deck's counter, progress bar and controls as the deck draws them
+// (marked data-dp-chrome="deck"), except while slides are moved or hidden: they count in the
+// file's order, so they would disagree with the talk (see syncDeckChrome).
+function hideChrome(doc, st, audience) {
+  try {
+    if (!doc || !doc.body || !st || !st.isConnected) return;
+    const w = doc.defaultView, slides = slidesOf(st), chain = [st];
+    for (let n = st.parentElement; n && n !== doc.documentElement; n = n.parentElement) chain.push(n);
+    const onChain = new Set(chain), isSlide = new Set(slides);
+    let marked = 0;
+    for (const a of chain) for (const el of a.children) {
+      if (onChain.has(el) || isSlide.has(el) || el.hasAttribute('data-dp-chrome') || NOT_SLIDE.test(tagOf(el)) || /^deck-presenter-/.test(el.id)) continue;
+      if (slides.some(s => el.contains(s))) continue;
+      const name = (el.id || '') + ' ' + (el.getAttribute('class') || '');
+      if (!CHROME.test(name) && tagOf(el) !== 'NAV') continue;
+      const pos = w.getComputedStyle(el).position;
+      if (pos !== 'fixed' && pos !== 'absolute' && pos !== 'sticky') continue;
+      el.setAttribute('data-dp-chrome', audience && !PRESENTER_CHROME.test(name) ? 'deck' : ''); marked++;
+    }
+    if (marked && !doc.getElementById('deck-presenter-chrome')) {
+      const s = doc.createElement('style'); s.id = 'deck-presenter-chrome';
+      s.textContent = '[data-dp-chrome]:not([data-dp-chrome="deck"]),html[data-dp-reordered] [data-dp-chrome="deck"]{display:none!important}';
+      (doc.head || doc.documentElement).appendChild(s);
+    }
+  } catch (e) {}
+}
+// The deck's own counter and progress bar on the audience screen count in the file's order: shown
+// only while the running order is the file's, with no slide hidden.
+function syncDeckChrome(doc) {
+  try {
+    const r = adaptHint && doc && doc.documentElement; if (!r) return;
+    const off = S.order.some((v, k) => v !== k) || S.order.some(d => S.hidden[d]);
+    if (r.hasAttribute('data-dp-reordered') !== off) r.toggleAttribute('data-dp-reordered', off);
+  } catch (e) {}
+}
+// A slide's name for the strip: its own label, else its first heading.
+function slideLabel(s, adapted) {
+  const named = s.getAttribute('data-label') || (s.getAttribute('data-screen-label') || '').replace(/^\d+\s+/, '');
+  if (named || !adapted) return named;
+  const aria = (s.getAttribute('aria-label') || '').trim();
+  if (aria) return aria;
+  const h = [...s.querySelectorAll('h1, h2, h3')].find(x => !x.closest('aside, .notes, .speaker-notes') && x.textContent.trim());
+  const t = h ? h.textContent.replace(/\s+/g, ' ').trim() : '';
+  return t.length > 60 ? t.slice(0, 59).trimEnd() + '…' : t;
 }
 
 /* ── Opening a deck ─────────────────────────────────────────────────────────────────────── */
@@ -264,6 +911,7 @@ function openDeck(d) {
     folder: d.folder || null, path: d.path || '', title: d.title || (deck && d.outer && deck.title) || '', resume };
   html = typeof d.text === 'string' ? d.text : null;
   secs = null; edits = {}; orig = {}; thumbNodes = {}; thumbVer = {}; thumbSheet = null; thumbCSS = ''; thumbLinks = [];
+  adaptHint = null; adaptLearned = null;
   hist = []; fut = []; postUndo();
   if (drag) cancelDrag();
   E.strip.textContent = ''; stripSig = ''; thumbEls.clear(); lastOrderSig = '';
@@ -308,29 +956,35 @@ function cancelOpen() {
 }
 
 // Waits for a frame to show the deck stage. With detect on, also recognises a presenter bundle
-// that carries the real deck inside it, and decks without a stage (mirror mode).
+// that carries the real deck inside it, and pages without recognisable slides (the basic view).
+// Any other deck whose slides can be found is adapted (see "Deck adapter").
 function waitStage(fr, t, detect) {
   const t0 = Date.now();
   return new Promise(res => {
     const poll = () => {
       if (t !== token) { res(null); return; }
       if (fr.__gen === t) {
-        const doc = docOf(fr), st = stageOf(doc);
-        if (stageReady(st)) { st.setAttribute('no-rail', ''); presenting(doc); res(st); return; }
+        const doc = docOf(fr), ds = deckStageIn(doc);
+        if (stageReady(ds)) { ds.setAttribute('no-rail', ''); presenting(doc); res(ds); return; }
         if (detect && doc) {
           let emb = null; try { emb = doc.defaultView.__EMBEDDED_DECK__; } catch (e) {}
           if (emb && typeof emb.html === 'string' && emb.html) { res({ embedded: emb }); return; }
-          if (!st && doc.readyState === 'complete') {
-            // Known slide frameworks are mirrored at once; a page with no sign of a deck stage
-            // (and no Claude bundle still unpacking) after 2.5 s; anything else after 6 s.
-            let known = false, maybe = true;
-            try {
-              const w = doc.defaultView;
-              known = !!(w.Reveal || w.remark || w.impress || doc.querySelector('.marpit, .reveal .slides, .remark-slides-area'));
-              maybe = !!(doc.querySelector('deck-stage, x-import, script[type="__bundler/template"]') || (w.customElements && w.customElements.get('deck-stage')));
-            } catch (e) {}
-            if (Date.now() - fr.__at > (known ? 400 : maybe ? 6000 : 2500)) { res('mirror'); return; }
-          }
+        }
+        if (doc && !ds) {
+          const ad = adaptDeck(doc);
+          if (stageReady(ad)) { presenting(doc); res(ad); return; }
+        }
+        if (detect && doc && !ds && doc.readyState === 'complete') {
+          // No slides found yet. Known slide frameworks get 4 s to start; a page with no sign of
+          // a deck stage (and no Claude bundle still unpacking) 1.5 s, which also covers decks
+          // that build their slides from a script; anything else 6 s.
+          let known = false, maybe = true;
+          try {
+            const w = doc.defaultView;
+            known = !!(w.Reveal || w.remark || w.impress || doc.querySelector('.marpit, svg[data-marpit-svg], .reveal .slides, .remark-slides-area, #impress, .shower'));
+            maybe = !!(doc.querySelector('deck-stage, x-import, script[type="__bundler/template"]') || (w.customElements && w.customElements.get('deck-stage')));
+          } catch (e) {}
+          if (Date.now() - fr.__at > (known ? 4000 : maybe ? 6000 : 1500)) { res('mirror'); return; }
         }
       }
       if (Date.now() - t0 > 40000) { res(null); return; }
@@ -341,19 +995,28 @@ function waitStage(fr, t, detect) {
 }
 
 // Notes come from data-speaker-notes on each slide, else the deck's #speaker-notes JSON array,
-// else an <aside class="notes"> inside the slide.
-function notesFor(doc, ss) {
+// else an <aside class="notes"> inside the slide. An adapted deck also has data-notes, .notes
+// inside the slide, Marp's notes and reveal.js's own notes.
+function notesFor(doc, ss, st) {
   let json = null;
   try {
     const tag = doc.getElementById('speaker-notes');
     if (tag) { const p = JSON.parse(tag.textContent || '[]'); if (Array.isArray(p)) json = p; }
   } catch (e) {}
+  const sh = st && st.__dpAdapter ? st.__dpShim : null;
   return ss.map((s, i) => {
     const a = s.getAttribute('data-speaker-notes');
     if (a !== null) return a;
     if (json && typeof json[i] === 'string') return json[i];
     const n = s.querySelector(':scope > aside.notes, :scope > .speaker-notes');
-    return n ? n.textContent.trim() : '';
+    if (n) return n.textContent.trim();
+    if (!sh) return '';
+    const dn = s.getAttribute('data-notes');
+    if (dn !== null) return dn.trim();
+    const m = s.querySelector(':scope > .notes, aside.notes');
+    if (m) return m.textContent.trim();
+    try { if (sh.prof && sh.prof.notes) return String(sh.prof.notes(sh.w, s, i, doc) || '').trim(); } catch (e) {}
+    return '';
   });
 }
 
@@ -361,12 +1024,17 @@ function startStage(t, st) {
   const doc = docOf(E.cur), ss = secsOf(doc);
   if (!ss.length) { set({ loading: false, error: 'No slides found in this file.' }); return; }
   secs = ss;
-  dw = +st.getAttribute('width') || 1920; dh = +st.getAttribute('height') || 1080;
+  // An adapted deck: the next view and the audience window find the same container, and saving
+  // finds it in the file.
+  const ad = st.__dpAdapter || null;
+  adaptHint = ad; markupOpen = null;
+  if (ad) { const z = ad.size || { w: 1920, h: 1080 }; dw = z.w; dh = z.h; }
+  else { dw = +st.getAttribute('width') || 1920; dh = +st.getAttribute('height') || 1080; }
   E.app.style.setProperty('--deck-ar', (dw / dh).toFixed(4));
   setThumbVars();
-  const notes = notesFor(doc, ss);
+  const notes = notesFor(doc, ss, st);
   const slides = ss.map((s, k) => {
-    const named = s.getAttribute('data-label') || (s.getAttribute('data-screen-label') || '').replace(/^\d+\s+/, '');
+    const named = slideLabel(s, !!ad);
     return { label: named || 'Slide ' + (k + 1), auto: !named, notes: notes[k], skip: s.hasAttribute('data-deck-skip') };
   });
   // Saved order, hidden slides and text edits are only reused for the same deck: same file, same slides in the same order.
@@ -411,14 +1079,15 @@ function startStage(t, st) {
   (html ? Promise.resolve(html) : getText(deck.outer ? deck.outer.url : deck.url)).then(src => {
     if (t !== token) return;
     if (typeof src === 'string') html = src;
-    const p = html && sourceParts(html), doc2 = p && parseInner(p.inner);
+    const p = html && sourceParts(html), doc2 = p && parseInner(p.inner, slides.length);
+    if (ad) { const m = doc2 && doc2.adapter ? openingMarked(doc2.slides, ad) : []; markupOpen = m.length === 1 ? doc2.slides.indexOf(m[0]) : -1; }
     set({ canSave: !!(doc2 && doc2.slides.length === slides.length) });
   });
   const scroll = rs && typeof rs.scroll === 'number' ? rs.scroll : null;
   requestAnimationFrame(() => { if (scroll !== null) { E.strip.scrollLeft = scroll; updateStripFades(); } else reveal(S.i, true); });
   if (rs && rs.audience && !audienceOpen()) setTimeout(() => { if (t === token && S.loaded) openAudience(); }, 300);
   warnOnline(doc);
-  post({ cmd: 'loaded', slides: slides.length, mode: 'stage', name: deck.name });
+  post({ cmd: 'loaded', slides: slides.length, mode: 'stage', name: deck.name, adapter: ad ? ad.kind : '' });
   postLive(true);
 }
 
@@ -439,62 +1108,30 @@ function warnOnline(doc) {
   } catch (e) {}
 }
 
-/* ── Mirror mode: decks without <deck-stage> ────────────────────────────────────────────── */
+/* ── Basic view ('mirror' mode): pages whose slides could not be found ───────────────────────
+   Only the live page and key forwarding remain. reveal.js, Marp and other slide decks get the
+   full presenter through the deck adapter. */
 function startMirror(t) {
-  set({ loaded: true, loading: false, reloading: false, slow: 0, mode: 'mirror', slides: [], order: [], hidden: {}, i: 0, canSave: false, edited: 0, mirror: null });
+  set({ loaded: true, loading: false, reloading: false, slow: 0, mode: 'mirror', slides: [], order: [], hidden: {}, i: 0, canSave: false, edited: 0 });
   try {
     const cw = E.cur.contentWindow, cd = cw.document;
-    cw.addEventListener('keydown', e => { mirrorKey(e, 'current'); refreshMirrorSoon(); }, true);
-    cw.addEventListener('click', refreshMirrorSoon, true);
+    cw.addEventListener('keydown', e => mirrorKey(e, 'current'), true);
     watchFieldFocus(cd);
-    // Decks that keep their place in the URL (reveal, Marp, remark, impress, shower…) stay in step
-    // even when the audience window was opened or reopened part-way through.
+    // Pages that keep their place in the URL stay in step even when the audience window was
+    // opened or reopened part-way through.
     cw.addEventListener('hashchange', () => {
       try { if (audienceOpen() && aw.location.hash !== cw.location.hash) aw.location.hash = cw.location.hash; } catch (e) {}
-      refreshMirror();
     });
-    try { if (cw.Reveal && typeof cw.Reveal.on === 'function') cw.Reveal.on('slidechanged', refreshMirror); } catch (e) {}
     // Media a deck creates later still plays its sound from one place only.
     cd.addEventListener('play', e => { if (audienceOpen() && e.target && 'muted' in e.target) e.target.muted = true; }, true);
     warnOnline(cd);
   } catch (e) {}
   if (audienceOpen()) reloadAudience(t);
-  refreshMirror();
   post({ cmd: 'loaded', slides: 0, mode: 'mirror', name: deck.name });
 }
 
-// Mirror mode still shows where the talk is and the speaker notes for reveal.js decks (through
-// its API) and for decks laid out the reveal way (.reveal .slides > section, aside.notes).
-// Anything else keeps the plain mirror-mode explanation.
-function mirrorInfo() {
-  try {
-    const w = E.cur.contentWindow, doc = w.document, R = w.Reveal;
-    if (R && typeof R.getTotalSlides === 'function' && typeof R.getSlidePastCount === 'function') {
-      const total = R.getTotalSlides(), pos = R.getSlidePastCount();
-      let notes = typeof R.getSlideNotes === 'function' ? R.getSlideNotes() : '';
-      return { pos, total, notes: plainText(notes || '') };
-    }
-    const all = [...doc.querySelectorAll('.reveal .slides section')].filter(s => !s.querySelector('section'));
-    if (!all.length) return null;
-    const cur = all.find(s => s.classList.contains('present'));
-    if (!cur) return null;
-    const aside = [...cur.children].find(c => c.matches('aside.notes'));
-    const notes = cur.getAttribute('data-notes') || (aside ? aside.textContent : '');
-    return { pos: all.indexOf(cur), total: all.length, notes: (notes || '').replace(/[ \t]+/g, ' ').trim() };
-  } catch (e) { return null; }
-}
-function refreshMirror() {
-  if (S.mode !== 'mirror' || !S.loaded) return;
-  const m = mirrorInfo(), o = S.mirror;
-  if (!m && !o) return;
-  if (m && o && m.pos === o.pos && m.total === o.total && m.notes === o.notes) return;
-  set({ mirror: m });
-}
-let mirrorSoon = 0;
-function refreshMirrorSoon() { clearTimeout(mirrorSoon); mirrorSoon = setTimeout(refreshMirror, 80); }
-
 function mirrorKey(e, from) {
-  if (forwarding || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (forwarding || synthetic(e) || e.metaKey || e.ctrlKey || e.altKey) return;
   // Keys typed into a form field in the deck stay there; only a clicker is passed on.
   if (from !== 'presenter' && typingKey(e) && !clickerKey(e)) return;
   if (!navKey(e) && !['Enter', 'Backspace', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
@@ -505,7 +1142,6 @@ function mirrorKey(e, from) {
     if (from !== 'audience' && audienceOpen()) targets.push(aw);
     targets.forEach(w => dispatchKey(w, e));
   } finally { forwarding = false; }
-  refreshMirrorSoon();
 }
 
 function dispatchKey(w, e) {
@@ -523,6 +1159,8 @@ function hookPrimary(fr, st) {
   const win = fr.contentWindow, doc = fr.contentDocument;
   st.addEventListener('slidechange', e => { fromDeck(e); mediaSync('current'); });
   win.addEventListener('keydown', e => {
+    // Keys the deck adapter sends the deck to move it are the deck's own.
+    if (synthetic(e)) return;
     // Esc mid-drag cancels the drag, even with a field or a text block focused in the slide.
     if (drag && e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); cancelDrag(); return; }
     if (S.editing) {
@@ -546,12 +1184,13 @@ function hookPrimary(fr, st) {
       if (clickerKey(e)) { e.stopImmediatePropagation(); e.preventDefault(); advance(e.key === 'PageDown' ? 1 : -1); }
       return;
     }
+    if (viewKey(e, st)) return;
     if (presenterKey(e)) { e.stopImmediatePropagation(); e.preventDefault(); key(e); }
   }, true);
   watchFieldFocus(doc);
   hookPointer(doc);
   ['keyup', 'keypress', 'click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(t =>
-    win.addEventListener(t, e => { if (S.editing) e.stopImmediatePropagation(); }, true));
+    win.addEventListener(t, e => { if (S.editing && !synthetic(e)) e.stopImmediatePropagation(); }, true));
   doc.addEventListener('focusout', e => {
     const el = e.target && e.target.closest && e.target.closest('[data-pe]');
     if (el && S.editing) commit(el);
@@ -729,7 +1368,8 @@ function mediaSync(role) {
   if (!doc) return;
   let list; try { list = [...doc.querySelectorAll('video,audio')]; } catch (e) { return; }
   const st = stageOf(doc);
-  const active = st ? [...st.querySelectorAll('section')].find(s => s.hasAttribute('data-deck-active')) : null;
+  const active = !st ? null : st.__dpAdapter ? (slidesOf(st)[st.index] || null)
+    : [...st.querySelectorAll('section')].find(s => s.hasAttribute('data-deck-active'));
   const changed = doc.__dpActive !== active; doc.__dpActive = active;
   const all = secsOf(doc);
   for (const m of list) {
@@ -803,11 +1443,7 @@ function openAudience() {
   if (!deck) { browse(); return; }
   if (audienceOpen()) { if (isNative) post({ cmd: 'focusAudience' }); else try { aw.focus(); } catch (e) {} return; }
   post({ cmd: 'audienceOpening' });
-  const here = S.mode === 'stage' && S.order.length ? S.order[S.i] + 1 : 0;
-  // Mirror mode: open at the place the presenter's view is at, when the deck keeps it in the URL.
-  let hash = here ? '#' + here : '';
-  if (S.mode === 'mirror') { try { hash = E.cur.contentWindow.location.hash || ''; } catch (e) {} }
-  const url = noHash(deck.url) + hash;
+  const url = noHash(deck.url) + audienceHash();
   aw = window.open(url, 'deck-audience', 'width=1280,height=720');
   if (!aw) { note('The audience window was blocked. Allow pop-ups for this page.', 'error'); return; }
   set({ audience: true, black: false });
@@ -820,8 +1456,24 @@ function openAudience() {
 }
 
 function reloadAudience(t) {
-  try { aw.location.replace(noHash(deck.url) + (S.order.length ? '#' + (S.order[S.i] + 1) : '')); } catch (e) { return; }
+  try { aw.location.replace(noHash(deck.url) + audienceHash()); } catch (e) { return; }
   hookAudience(t);
+}
+// Where the audience window opens: at the slide on show, in the deck's own address form, so it
+// does not show the first slide and then move. <deck-stage> counts from 1 (#3), reveal.js keeps
+// #/h/v, another deck the form its adapter learned (none known: no address). The basic view opens
+// where the presenter's view is, when the page keeps its place in the URL.
+function audienceHash() {
+  if (S.mode === 'mirror') { try { return E.cur.contentWindow.location.hash || ''; } catch (e) { return ''; } }
+  if (S.mode !== 'stage' || !S.order.length) return '';
+  const d = S.order[S.i];
+  if (!adaptHint) return '#' + (d + 1);
+  if (adaptHint.kind === 'reveal') { const p = revealPlace(secsOf(docOf(E.cur))[d]); return p && p.h >= 0 ? '#/' + p.h + (p.v ? '/' + p.v : '') : ''; }
+  // A deck whose markup marks the slide it opens on (class="on") may, opened at another slide's
+  // address, show both: its script clears only the marks it set itself. It opens at its start then.
+  const f = adaptLearned && adaptLearned.hashForm;
+  if (markupOpen === null || (markupOpen >= 0 && markupOpen !== d)) return '';
+  return f === 'n1' ? '#' + (d + 1) : f === 'n0' ? '#' + d : f === 'slash' ? '#/' + d : '';
 }
 
 function hookAudience(t) {
@@ -833,7 +1485,8 @@ function hookAudience(t) {
     if (here && S.mode === 'mirror') { hookAudienceKeys(w); post({ cmd: 'audienceReady' }); return; }
     const st = here && stageOf(doc);
     if (stageReady(st)) {
-      st.setAttribute('no-rail', ''); presenting(doc);
+      if (!st.__dpAdapter) st.setAttribute('no-rail', '');
+      presenting(doc, true);
       healImages(doc);
       syncSkip(doc, S.hidden); applyAll(doc);
       st.goTo(S.order[S.i]);
@@ -852,11 +1505,11 @@ function hookAudience(t) {
 function hookAudienceKeys(w) {
   try {
     w.addEventListener('keydown', e => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (synthetic(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       // A form field on the audience screen keeps its typing; a clicker still moves.
       if (typingKey(e)) {
         if (clickerKey(e)) {
-          // Mirror mode: the audience deck moves itself and the presenter's copy is sent the key.
+          // The basic view: the audience page moves itself and the presenter's copy is sent the key.
           if (S.mode === 'mirror') { mirrorKey(e, 'audience'); return; }
           e.stopImmediatePropagation(); e.preventDefault(); advance(e.key === 'PageDown' ? 1 : -1);
         }
@@ -866,9 +1519,28 @@ function hookAudienceKeys(w) {
       if (e.key === 'Escape') { if (isNative) { e.preventDefault(); post({ cmd: 'audienceExitFullscreen' }); } return; }
       if (blackKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); toggleBlack(); return; }
       if (S.mode === 'mirror') { mirrorKey(e, 'audience'); return; }
+      if (viewKey(e, stageOf(w.document))) return;
       if (presenterKey(e)) { e.stopImmediatePropagation(); e.preventDefault(); key(e); }
     }, true);
   } catch (err) {}
+}
+// Keys typed in a view of the deck (the current slide, the audience window) that the deck there
+// must not act on. F would take that view full screen over the presenter (the audience window
+// handles F itself). An adapted deck's own Return and Backspace would move it in file order first,
+// the wrong slide for a frame after a reorder or a hide, so they step in the running order. Its
+// other letter shortcuts open what the presenter keeps hidden (its own slide list, its notes),
+// which then holds on to keys unseen.
+function viewKey(e, st) {
+  if (synthetic(e) || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const k = e.key, stop = () => { e.stopImmediatePropagation(); e.preventDefault(); return true; };
+  if (k === 'f' || k === 'F') return stop();
+  if (!st || !st.__dpAdapter || S.mode !== 'stage') return false;
+  const doc = st.ownerDocument, t = e.target;
+  if ((k === 'Enter' || k === 'Backspace') && !S.jump && (!t || t === doc.body || t === doc.documentElement)) {
+    stop(); advance(k === 'Enter' ? 1 : -1); return true;
+  }
+  if (/^[a-z]$/i.test(k) && !presenterKey(e) && doc.querySelector('[data-dp-chrome]')) return stop();
+  return false;
 }
 
 function toggleAudienceFullscreen() {
@@ -918,7 +1590,11 @@ function applyBlack() {
 
 /* ── Pointer. With it on, the mouse over the current slide shows as a red dot at the same spot
    on the audience screen (and on the current slide). ───────────────────────────────────── */
-function activeSlide(doc) { return secsOf(doc).find(s => s.hasAttribute('data-deck-active')) || null; }
+function activeSlide(doc) {
+  const st = stageOf(doc);
+  if (st && st.__dpAdapter) return slidesOf(st)[st.index] || null;
+  return secsOf(doc).find(s => s.hasAttribute('data-deck-active')) || null;
+}
 function dotIn(doc) {
   if (!doc) return null;
   let d = doc.getElementById('deck-presenter-dot');
@@ -931,11 +1607,24 @@ function dotIn(doc) {
   }
   return d;
 }
+// The slide's box on screen. An SVG slide (Marp) fills its view and letterboxes the slide in it by
+// its viewBox (preserveAspectRatio's default, xMidYMid meet): the box is the slide's part of it.
+function slideRect(s) {
+  const r = s.getBoundingClientRect();
+  try {
+    const vb = s.viewBox && s.viewBox.baseVal, par = (s.getAttribute('preserveAspectRatio') || '').trim();
+    if (vb && vb.width > 0 && vb.height > 0 && (!par || /^xMidYMid(\s+meet)?$/.test(par))) {
+      const k = Math.min(r.width / vb.width, r.height / vb.height), w = k * vb.width, h = k * vb.height;
+      return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+    }
+  } catch (e) {}
+  return r;
+}
 function placeDot(doc, fx, fy) {
   const d = dotIn(doc); if (!d) return;
   const s = activeSlide(doc);
   if (fx === null || !s) { d.style.display = 'none'; return; }
-  const r = s.getBoundingClientRect();
+  const r = slideRect(s);
   d.style.transform = 'translate(' + (r.left + fx * r.width) + 'px,' + (r.top + fy * r.height) + 'px)';
   d.style.display = 'block';
 }
@@ -945,7 +1634,7 @@ function hookPointer(doc) {
   doc.addEventListener('mousemove', e => {
     if (!S.pointer) return;
     const s = activeSlide(doc); if (!s) return;
-    const r = s.getBoundingClientRect();
+    const r = slideRect(s);
     const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
     const inside = fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1;
     placeDot(doc, inside ? fx : null, fy);
@@ -1151,6 +1840,7 @@ function applyHidden(h) {
   if (!hiddenChanged(h)) store.remove(keys.hidden);
   else store.set(keys.hidden, JSON.stringify({ sig, hidden: Object.keys(h).filter(k => h[k]).map(Number) }));
   allDocs().forEach(doc => syncSkip(doc, h));
+  syncDeckChrome(audDoc());
   const x = stageOf(docOf(E.nxt)), k = nextVisible(o, h, S.i);
   if (x && x.goTo) x.goTo(o[k >= 0 ? k : S.i]);
 }
@@ -1195,6 +1885,7 @@ function applyOrder(o) {
   set({ order: o, i });
   if (o.every((v, n) => v === n)) store.remove(keys.order);
   else store.set(keys.order, JSON.stringify({ sig, order: o }));
+  syncDeckChrome(audDoc());
   const x = stageOf(docOf(E.nxt)); if (x && x.goTo) x.goTo(o[k >= 0 ? k : i]);
   postLive();
 }
@@ -1449,6 +2140,8 @@ function editable(root) {
   const out = [], skip = /^(svg|script|style|iframe|video|canvas|img|audio|object|math)$/i;
   const walk = el => {
     for (const c of el.children) {
+      // A slide drawn as SVG (Marp) holds its text in HTML inside a <foreignObject>.
+      if (c.tagName === 'foreignObject') { walk(c); continue; }
       if (skip.test(c.tagName) || c.namespaceURI !== 'http://www.w3.org/1999/xhtml') continue;
       if ([...c.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim())) out.push(c); else walk(c);
     }
@@ -1568,6 +2261,8 @@ function commitNotes() {
   // The slide whose notes the panel is showing, which is not always the current one: a click on
   // Next keeps focus in the panel until render() catches up.
   const d = E.notes.__d, sl = S.slides[d]; if (d === undefined || !sl) return;
+  // Still showing the "No notes" placeholder: Edit was turned off before the panel was redrawn.
+  if (E.notes.classList.contains('is-empty')) return;
   const v = E.notes.innerText.replace(/ /g, ' ').replace(/\n+$/, '');
   if (v === sl.notes) return;
   const o = orig[d] || (orig[d] = {}); if (!('notes' in o)) o.notes = sl.notes;
@@ -1721,11 +2416,24 @@ function sourceParts(src) {
   }
   return { kind: 'bundle', inner: tpl, wrap: rewrap };
 }
-function parseInner(text) {
+// The deck markup's slides: those of its <deck-stage>, or for an adapted deck those of the same
+// container the adapter found, located by its selector or, failing that, as the one element of
+// its kind holding `want` slides. Slides a deck builds while it runs are not in its markup.
+function parseInner(text, want) {
   try {
     const doc = new DOMParser().parseFromString(text, 'text/html');
     const st = doc.querySelector('deck-stage') || doc.querySelector('x-import[component-from-global-scope="deck-stage"]');
-    return st ? { doc, slides: slidesOf(st) } : null;
+    if (st) return { doc, slides: slidesOf(st) };
+    const h = adaptHint;
+    if (!h) return null;
+    const at = sel => { try { const c = sel && doc.querySelector(sel); return c && listSlides(c, h.slideFilter).length ? c : null; } catch (e) { return null; } };
+    let c = at(h.sourceSelector) || at(h.containerSelector);
+    if (!c && want > 0) {
+      const last = h.chain && h.chain[h.chain.length - 1], kind = last ? last.tag : 'body';
+      const hits = [...doc.querySelectorAll(kind)].filter(x => listSlides(x, h.slideFilter).length === want);
+      if (hits.length === 1) c = hits[0];
+    }
+    return c ? { doc, slides: listSlides(c, h.slideFilter), adapter: h, container: c } : null;
   } catch (e) { return null; }
 }
 const plainText = h => { const t = document.createElement('template'); t.innerHTML = h || ''; return t.content.textContent.replace(/\s+/g, ' ').trim(); };
@@ -1740,14 +2448,27 @@ function locateEdit(sec, k, e, was) {
   return hits.length === 1 ? hits[0] : null;
 }
 function buildSaved() {
-  const p = sourceParts(html), doc = p && parseInner(p.inner);
+  const p = sourceParts(html), doc = p && parseInner(p.inner, S.order.length);
   if (!doc || doc.slides.length !== S.order.length) return null;
   let applied = 0, missed = 0;
   const missedKeys = [];
   for (const d of Object.keys(edits)) for (const k of Object.keys(edits[d])) {
     const e = edits[d][k], sec = doc.slides[+d];
     if (!sec) { missed++; missedKeys.push([+d, k]); continue; }
-    if (k === 'notes') { sec.setAttribute('data-speaker-notes', e.h); applied++; continue; }
+    if (k === 'notes') {
+      sec.setAttribute('data-speaker-notes', e.h);
+      // Where another deck keeps its own notes on the slide (reveal.js: data-notes or
+      // <aside class="notes">), they get the new text too, so its own speaker view agrees.
+      // Only when the text really changed, so the deck's own markup in them (links, lists) stays
+      // when the panel merely normalised spaces.
+      if (doc.adapter) {
+        const same = x => String(x || '').replace(/\s+/g, ' ').trim();
+        if (sec.hasAttribute('data-notes') && same(sec.getAttribute('data-notes')) !== same(e.h)) sec.setAttribute('data-notes', e.h);
+        const own = sec.querySelectorAll(':scope > aside.notes, :scope > .notes');
+        if (own.length === 1 && same(own[0].textContent) !== same(e.h)) setNotesText(own[0], e.h);
+      }
+      applied++; continue;
+    }
     const el = locateEdit(sec, k, e, (orig[d] || {})[k]);
     if (el) { el.innerHTML = e.h; applied++; } else { missed++; missedKeys.push([+d, k]); }
   }
@@ -1763,10 +2484,106 @@ function buildSaved() {
       tag.textContent = JSON.stringify(arr2).replace(/<\//g, '<\\/');
     }
   }
-  const slots = doc.slides.map(s => { const c = doc.doc.createComment(''); s.replaceWith(c); return c; });
-  slots.forEach((c, k) => c.replaceWith(doc.slides[S.order[k]]));
+  if (doc.adapter && doc.adapter.kind === 'marp') marpSaved(doc.doc, doc.slides);
+  if (doc.adapter) moveOpeningMark(doc.slides, doc.adapter);
+  if (doc.adapter && doc.adapter.kind === 'reveal' && doc.container) revealSaved(doc.container, doc.slides);
+  else {
+    const slots = doc.slides.map(s => { const c = doc.doc.createComment(''); s.replaceWith(c); return c; });
+    slots.forEach((c, k) => c.replaceWith(doc.slides[S.order[k]]));
+  }
   const doctype = /^\s*<!doctype/i.test(p.inner) ? '<!DOCTYPE html>\n' : '';
   return { out: p.wrap(doctype + doc.doc.documentElement.outerHTML), applied, missed, missedKeys, kind: p.kind };
+}
+// Notes text (typed in the notes panel) as a deck's own notes element: paragraphs and line breaks.
+function setNotesText(el, t) {
+  const esc = x => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const paras = String(t || '').split(/\n{2,}/).filter(x => x.trim());
+  if (paras.length > 1 || /\n/.test(t)) el.innerHTML = paras.map(x => '<p>' + esc(x).replace(/\n/g, '<br>') + '</p>').join('');
+  else el.textContent = t;
+}
+// reveal.js: a slide's place says what it is (a top-level slide, or a vertical one inside a stack
+// section), so the container's children are rebuilt in the running order with each slide kept in
+// its kind of place. Slides of one stack that follow each other stay together in it; a later run
+// from the same stack gets a copy of the stack section, and a stack left empty is dropped.
+function revealSaved(c, ss) {
+  const stackOf = ss.map(s => s.parentElement !== c && tagOf(s.parentElement) === 'SECTION' && s.parentElement.parentElement === c ? s.parentElement : null);
+  const tops = [...c.children].filter(x => ss.includes(x) || stackOf.includes(x));
+  if (!tops.length) return;
+  const mark = c.ownerDocument.createComment('');
+  c.insertBefore(mark, tops[0]);
+  ss.forEach(s => s.remove());
+  tops.forEach(x => { if (x.parentNode === c) x.remove(); });
+  const used = new Set();
+  let run = null, runOf = null;
+  for (const d of S.order) {
+    const s = ss[d], st = stackOf[d];
+    if (!st) { c.insertBefore(s, mark); runOf = null; continue; }
+    if (st !== runOf) {
+      run = used.has(st) ? st.cloneNode(false) : st;
+      used.add(st); runOf = st;
+      c.insertBefore(run, mark);
+    }
+    run.appendChild(s);
+  }
+  mark.remove();
+}
+// Marp keeps its speaker notes beside the slides, matched by position (data-index), and numbers its
+// pages (data-marpit-pagination, the section's id) by position too: after a reorder they follow
+// their slide to its new place. Edited notes are written into Marp's own note as well.
+function marpSaved(d0, ss) {
+  const notes = [...d0.querySelectorAll('.bespoke-marp-note[data-index]')], byD = new Map();
+  notes.forEach(n => { const d = +n.getAttribute('data-index'); if (Number.isInteger(d) && d >= 0 && d < ss.length && !byD.has(d)) byD.set(d, n); });
+  for (const [d, n] of byD) n.setAttribute('data-index', String(S.order.indexOf(d)));
+  for (const d of Object.keys(edits)) {
+    const e = edits[d].notes; if (!e) continue;
+    let n = byD.get(+d);
+    if (!n && e.h.trim()) {
+      n = d0.createElement('div'); n.className = 'bespoke-marp-note';
+      n.setAttribute('data-index', String(S.order.indexOf(+d))); n.setAttribute('tabindex', '0');
+      const last = notes[notes.length - 1];
+      if (last) last.after(n); else (d0.body || d0.documentElement).appendChild(n);
+      notes.push(n);
+    }
+    if (n) setNotesText(n, e.h);
+  }
+  ss.forEach((svg, d) => {
+    const sec = svg.querySelector('section'), p = S.order.indexOf(d);
+    if (!sec || p < 0) return;
+    if (sec.getAttribute('data-marpit-pagination') === String(d + 1)) sec.setAttribute('data-marpit-pagination', String(p + 1));
+    if (sec.id === String(d + 1)) sec.id = String(p + 1);
+  });
+}
+// An adapted deck's markup may mark the slide it opens on (class="on", or hidden="" on all the
+// others). When that is the file's first slide, the mark moves to the slide that comes first in
+// the saved file: the deck's own script opens there and does not know the hidden mark, so any
+// other place would leave two slides on show.
+// The slides an adapted deck's markup shows by its marks (none when it has no marks to go by).
+function openingMarked(ss, a) {
+  const on = a.activeTokens || [], off = a.inactiveTokens || [], hb = a.hideBy || [];
+  if (!on.length && !off.length && !hb.length) return [];
+  return ss.filter(s => on.every(t => hasTok(s, t)) && !off.some(t => s.classList.contains(t)) && !hb.some(h => hiddenBy(s, h)));
+}
+function moveOpeningMark(ss, a) {
+  const on = a.activeTokens || [], off = a.inactiveTokens || [], hb = a.hideBy || [];
+  const marked = openingMarked(ss, a), to = ss[S.order[0]];
+  if (marked.length !== 1 || marked[0] !== ss[0] || !to || to === ss[0]) return;
+  const from = ss[0];
+  on.forEach(t => { setTok(from, t, false); setTok(to, t, true); });
+  off.forEach(t => { from.classList.add(t); to.classList.remove(t); });
+  hb.forEach(h => {
+    if (h === 'hidden') { from.setAttribute('hidden', ''); to.removeAttribute('hidden'); }
+    else if (h === 'aria') { from.setAttribute('aria-hidden', 'true'); to.setAttribute('aria-hidden', 'false'); }
+    else {
+      const prop = h === 'display' ? 'display' : h === 'visibility' ? 'visibility' : 'opacity';
+      // The two values swap: the old first slide's own value (display: flex, say) is how the deck
+      // shows a slide, so the new first slide gets it.
+      const vt = to.style.getPropertyValue(prop), vf = from.style.getPropertyValue(prop);
+      from.style.setProperty(prop, vt);
+      if (vf && vf !== vt) to.style.setProperty(prop, vf); else to.style.removeProperty(prop);
+      if (!from.getAttribute('style')) from.removeAttribute('style');
+      if (!to.getAttribute('style')) to.removeAttribute('style');
+    }
+  });
 }
 function hasChanges() {
   return S.loaded && S.mode === 'stage' && (S.order.some((v, k) => v !== k) || S.edited > 0 || hiddenChanged(S.hidden));
@@ -1784,7 +2601,7 @@ function saveDeck(mode) {
     toast('This deck can’t be saved from here', { kind: 'warn', sub: 'Its slides couldn’t be matched in its file. Your changes are kept in Presenter for this deck.' });
     return;
   }
-  lastSave = { r, order: S.order.slice(), mode };
+  lastSave = { r, order: S.order.slice(), mode, note: adaptedSaveNote() };
   const base = (deck.outer ? deck.outer.name : S.fileName).replace(/\.html?$/i, '');
   if (isNative) { post({ cmd: mode === 'copy' ? 'saveCopy' : 'save', name: base + ' (edited).html', html: r.out, missed: r.missed }); return; }
   const name = base + ' (edited).html';
@@ -1792,7 +2609,21 @@ function saveDeck(mode) {
   const a = document.createElement('a'); a.href = url; a.download = name; a.style.display = 'none';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 20000);
-  toast('Downloaded “' + name + '”', { kind: r.missed ? 'warn' : 'ok', sub: r.missed ? plural(r.missed, 'edit') + ' could not be placed' : '' });
+  const note = lastSave.note;
+  if (note) saveNoted = deck.id;
+  toast('Downloaded “' + name + '”', { kind: r.missed ? 'warn' : 'ok', ms: note ? 10000 : 0,
+    sub: [r.missed ? plural(r.missed, 'edit') + ' could not be placed' : '', note].filter(Boolean).join(' · ') });
+}
+// A deck from another tool runs its own controls when it is opened in a browser on its own, and
+// they don't know the hidden mark (or, for some decks, the new order of their own slide list).
+// Said once per deck, with the first save that has hidden slides or a new order.
+let saveNoted = '';
+function adaptedSaveNote() {
+  if (!adaptHint || !deck || saveNoted === deck.id) return '';
+  const hidden = S.order.some(d => S.hidden[d]), moved = S.order.some((v, k) => v !== k) && !/^(reveal|marp)$/.test(adaptHint.kind);
+  if (!hidden && !moved) return '';
+  return hidden ? 'Hidden slides are skipped in Deck Presenter only: opened in a browser, this deck still shows them'
+    : 'Opened in a browser, this deck’s own slide list or notes may still follow the old order';
 }
 // Called by the Mac app after a save. Saved in place: the file now holds the changes, so the
 // remembered ones are dropped and the deck is reloaded from disk, at the same slide, with the
@@ -1800,6 +2631,8 @@ function saveDeck(mode) {
 function saved(o) {
   if (!o) return;
   const missed = o.missed ? plural(o.missed, 'edit') + ' could not be placed and ' + (o.missed > 1 ? 'are' : 'is') + ' still kept here' : '';
+  const note = (lastSave && lastSave.note) || '';
+  if (note && deck) saveNoted = deck.id;
   if (o.inPlace) {
     if (keys) {
       store.remove(keys.order); store.remove(keys.hidden); store.remove(keys.edits);
@@ -1815,9 +2648,9 @@ function saved(o) {
       }
     }
     if (deck) resumeNext = { id: deck.id, at: Date.now(), pos: S.i, sameFile: true, scroll: E.strip.scrollLeft, audience: false };
-    toast('Saved to “' + o.name + '”', { kind: o.missed ? 'warn' : 'ok', sub: missed || 'Previous version is in Backups' });
+    toast('Saved to “' + o.name + '”', { kind: o.missed ? 'warn' : 'ok', ms: note ? 10000 : 0, sub: [missed || 'Previous version is in Backups', note].filter(Boolean).join(' · ') });
     postDirty(false);
-  } else toast('Saved a copy as “' + o.name + '”', { kind: o.missed ? 'warn' : 'ok', sub: missed });
+  } else toast('Saved a copy as “' + o.name + '”', { kind: o.missed ? 'warn' : 'ok', ms: note ? 10000 : 0, sub: [missed, note].filter(Boolean).join(' · ') });
   lastSave = null;
 }
 
@@ -1838,14 +2671,27 @@ function mapSelector(sel) {
     .replace(/(^|[\s,>+~(])html(?![\w-])/gi, '$1.dp-html')
     .replace(/(^|[\s,>+~(])body(?![\w-])/gi, '$1.dp-body');
 }
+// Viewport units (vw, vh, vmin, vmax…) in a deck's CSS, as pixels of the view the slides were
+// measured in. A thumbnail lives in the presenter page, where they would be the presenter's window.
+// url(…) and strings are left alone (a data: URI can hold "3vh").
+let thumbVP = null;
+function vpPx(css) {
+  if (!thumbVP || !css || !/v(w|h|min|max|i|b)/i.test(css)) return css;
+  const { w, h } = thumbVP;
+  const per = { w, h, i: w, b: h, min: Math.min(w, h), max: Math.max(w, h) };
+  return css.replace(/url\([^)]*\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(^|[^\w.#-])(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)[dsl]?v(w|h|min|max|i|b)\b/gi,
+    (m, pre, n, u) => n === undefined ? m : pre + +(parseFloat(n) * per[u.toLowerCase()] / 100).toFixed(3) + 'px');
+}
 function prepareThumbStyles(doc) {
   const out = [], fonts = [], imports = [], links = [];
+  // Only adapted decks: a <deck-stage> deck lays its slides out at a fixed size and keeps what it had.
+  try { const w = doc.defaultView; thumbVP = adaptHint && w.innerWidth ? { w: w.innerWidth, h: w.innerHeight } : null; } catch (e) { thumbVP = null; }
   const walk = (rules, base, sink) => {
     for (const r of rules) {
       try {
         if (r.type === 1) { // style rule
           const sel = r.selectorText, txt = r.cssText;
-          sink.push(cssUrls(mapSelector(sel) + (txt.startsWith(sel) ? txt.slice(sel.length) : '{' + r.style.cssText + '}'), base));
+          sink.push(cssUrls(mapSelector(sel) + vpPx(txt.startsWith(sel) ? txt.slice(sel.length) : '{' + r.style.cssText + '}'), base));
         } else if (r.type === 3) { // @import
           if (r.styleSheet) { try { walk(r.styleSheet.cssRules, r.styleSheet.href || base, sink); } catch (e) { if (r.href) { imports.push('@import url("' + absUrl(r.href, base) + '");'); links.push(absUrl(r.href, base)); } } }
         } else if (r.type === 4 || r.type === 12) { // @media, @supports
@@ -1871,6 +2717,7 @@ function prepareThumbStyles(doc) {
   }
   const css = '.dp-html{all:initial;display:block;position:absolute;left:0;top:0;overflow:hidden;transform-origin:0 0;pointer-events:none}' +
     '.dp-body{display:block;position:absolute;inset:0;margin:0;overflow:hidden}\n' + out.join('\n') +
+    '\n.dp-html,.dp-body{overflow:hidden!important}' +
     '\n*,*::before,*::after{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition:none!important}';
   thumbCSS = css; thumbLinks = links; thumbSheet = null;
   if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in Document.prototype) {
@@ -1904,6 +2751,7 @@ function absolutize(root, base) {
       }).join(', '));
     }
     const st = n.getAttribute('style'); if (st && /url\(/i.test(st)) n.setAttribute('style', cssUrls(st, base));
+    const st2 = n.getAttribute('style'); if (st2 && thumbVP) { const v = vpPx(st2); if (v !== st2) n.setAttribute('style', v); }
   }
 }
 function thumbNode(d) {
@@ -1914,6 +2762,14 @@ function thumbNode(d) {
   // Copied into an inert document first, so nothing loads until its URLs are made absolute.
   const inert = thumbNode.inert || (thumbNode.inert = document.implementation.createHTMLDocument(''));
   const s = inert.importNode(src, true);
+  // Marp's WebKit polyfill scales each slide's section to fit the view it is in, with an inline
+  // transform. A thumbnail lays the slide out at its design size and scales it as a whole.
+  if (adaptHint && adaptHint.kind === 'marp') {
+    s.querySelectorAll('foreignObject > section').forEach(x => {
+      ['transform', 'transform-origin', 'zoom'].forEach(p => x.style.removeProperty(p));
+      if (!x.getAttribute('style')) x.removeAttribute('style');
+    });
+  }
   // Charts drawn on a canvas keep their pixels; videos show their poster, or a dark frame.
   const liveCanvas = src.querySelectorAll('canvas');
   s.querySelectorAll('canvas').forEach((c, k) => {
@@ -1923,9 +2779,14 @@ function thumbNode(d) {
   });
   const liveVideo = src.querySelectorAll('video'), liveFrame = src.querySelectorAll('iframe,object,embed');
   s.querySelectorAll('video').forEach((v, k) => {
-    const poster = v.getAttribute('poster'), fit = v.style.objectFit === 'contain' ? 'contain' : 'cover';
-    // A video with no poster shows a play glyph, so its thumbnail does not look broken.
-    v.replaceWith(standIn(v, poster ? '#000 url("' + absUrl(poster, base) + '") center / ' + fit + ' no-repeat' : PLAY_GLYPH + ' center / auto 22% no-repeat, #1C1C21', liveVideo[k]));
+    // Kept a <video>, with nothing to load, so the deck's own rules for it (".pair video {…}") still
+    // size it; it shows its poster. A video with no poster shows a play glyph, so its thumbnail
+    // does not look broken.
+    v.removeAttribute('src'); v.removeAttribute('autoplay'); v.setAttribute('preload', 'none'); v.muted = true;
+    v.querySelectorAll('source,track').forEach(x => x.remove());
+    const lv = liveVideo[k], lw = lv && (lv.offsetWidth || lv.videoWidth), lh = lv && (lv.offsetHeight || lv.videoHeight);
+    if (lw && lh && !v.style.aspectRatio) v.style.aspectRatio = lw + ' / ' + lh;
+    if (!v.getAttribute('poster')) v.style.background = PLAY_GLYPH + ' center / auto 22% no-repeat, #1C1C21';
   });
   s.querySelectorAll('iframe,object,embed').forEach((n, k) => n.replaceWith(standIn(n, '#1C1C21', liveFrame[k])));
   s.querySelectorAll('script,audio,noscript').forEach(n => n.remove());
@@ -1933,18 +2794,60 @@ function thumbNode(d) {
     n.removeAttribute('data-pe'); n.removeAttribute('contenteditable'); n.removeAttribute('spellcheck');
   });
   absolutize(s, base);
-  return finishThumb(d, document.importNode(s, true), srcDoc);
+  return finishThumb(d, document.importNode(s, true), srcDoc, src);
 }
-function finishThumb(d, s, srcDoc) {
+function finishThumb(d, s, srcDoc, src) {
+  const ad = adaptHint;
   s.setAttribute('data-deck-active', '');
   s.removeAttribute('data-deck-skip');
-  important(s, { position: 'absolute', left: '0', top: '0', width: dw + 'px', height: dh + 'px', margin: '0',
-    transform: 'none', visibility: 'visible', opacity: '1' });
-  const stage = document.createElement('deck-stage');
-  stage.setAttribute('width', dw); stage.setAttribute('height', dh); stage.setAttribute('no-rail', '');
-  important(stage, { position: 'absolute', left: '0', top: '0', width: dw + 'px', height: dh + 'px', display: 'block',
-    overflow: 'hidden', transform: 'none' });
-  stage.appendChild(s);
+  if (ad) {
+    // Shown as the deck shows its slide on show: with its active class (on, present…) and
+    // without the ones that hide it.
+    for (const t of ad.inactiveTokens || []) s.classList.remove(t);
+    for (const c of clsList(s)) if (INACTIVE_WORDS.has(c)) s.classList.remove(c);
+    for (const t of ad.activeTokens || []) setTok(s, t, true);
+    ['hidden', 'aria-hidden', 'inert'].forEach(a => s.removeAttribute(a));
+    if (s.style && s.style.display === 'none') { if (ad.shownDisplay) s.style.display = ad.shownDisplay; else s.style.removeProperty('display'); }
+  }
+  // reveal.js centres each slide vertically by its height (see fillThumb).
+  const center = !!(ad && ad.center);
+  important(s, Object.assign({ position: 'absolute', left: '0', width: dw + 'px', margin: '0', transform: 'none', visibility: 'visible', opacity: '1' },
+    center ? { height: 'auto' } : { top: '0', height: dh + 'px' }));
+  const box = { position: 'absolute', left: '0', top: '0', right: 'auto', bottom: 'auto', width: dw + 'px', height: dh + 'px',
+    'min-width': '0', 'min-height': '0', 'max-width': 'none', 'max-height': 'none', margin: '0', padding: '0', display: 'block',
+    overflow: 'hidden', transform: 'none', visibility: 'visible', opacity: '1' };
+  let stage = null, inner = null;
+  if (ad) {
+    // The container and its ancestors, rebuilt (tag, id, classes), so the deck's own selectors
+    // such as "#stage > section:not(.on)" or ".reveal .slides > section" still match.
+    for (const a of ad.chain || []) {
+      const n = document.createElement(a.tag);
+      if (a.id) n.id = a.id;
+      if (a.cls) n.setAttribute('class', a.cls);
+      for (const [k, v] of a.attrs || []) { try { n.setAttribute(k, v); } catch (e) {} }
+      important(n, box);
+      if (inner) inner.appendChild(n); else stage = n;
+      inner = n;
+    }
+    if (inner) {
+      // Empty, hidden stand-ins for the slide's siblings in the container, so "section:nth-child(even)"
+      // and the like still match as they do in the deck.
+      const par = src && src.parentElement, sib = par && par.__dpAdapter ? [...par.children] : [], at = sib.indexOf(src);
+      const ghost = x => {
+        const t = tagOf(x).toLowerCase();
+        const g = document.createElement(/^[a-z][a-z0-9-]*$/.test(t) && !/^(script|style|link|meta|base|iframe|frame|object|embed|img|video|audio|source|track|template|slot|math)$/.test(t) ? t : 'template');
+        g.setAttribute('aria-hidden', 'true'); g.style.setProperty('display', 'none', 'important'); return g;
+      };
+      if (at < 0) inner.appendChild(s);
+      else sib.forEach((x, k) => inner.appendChild(k === at ? s : ghost(x)));
+    }
+  } else {
+    stage = document.createElement('deck-stage');
+    stage.setAttribute('width', dw); stage.setAttribute('height', dh); stage.setAttribute('no-rail', '');
+    important(stage, { position: 'absolute', left: '0', top: '0', width: dw + 'px', height: dh + 'px', display: 'block',
+      overflow: 'hidden', transform: 'none' });
+    stage.appendChild(s);
+  }
   const body = document.createElement('div'), root = document.createElement('div');
   body.className = ('dp-body ' + ((srcDoc.body && srcDoc.body.className) || '')).trim();
   root.className = ('dp-html ' + (srcDoc.documentElement.className || '')).trim();
@@ -1953,7 +2856,9 @@ function finishThumb(d, s, srcDoc) {
     for (const a of from.attributes) if (/^data-/.test(a.name) || a.name === 'lang' || a.name === 'dir') to.setAttribute(a.name, a.value);
   }
   root.style.width = dw + 'px'; root.style.height = dh + 'px';
-  body.appendChild(stage); root.appendChild(body);
+  body.appendChild(stage || s); root.appendChild(body);
+  root.__slide = s;
+  root.__center = center;
   thumbNodes[d] = root;
   return root;
 }
@@ -1966,8 +2871,15 @@ function fillThumb(box, d) {
   const node = thumbNode(d); if (!node) return;
   node.style.transform = 'scale(' + ((shownThumbW || thumbWidth()) / dw) + ')';
   sr.appendChild(node);
-  const sec = node.querySelector('section');
+  const sec = node.__slide || node.querySelector('section');
   if (sec && getComputedStyle(sec).display === 'none') sec.style.setProperty('display', 'block', 'important');
+  if (sec && node.__center) {
+    // As reveal.js places a slide: centred by its height, measured now it is laid out (again once
+    // the deck's fonts are in).
+    const place = () => { if (sec.isConnected) sec.style.setProperty('top', Math.max((dh - sec.scrollHeight) / 2, 0) + 'px', 'important'); };
+    place();
+    try { document.fonts.ready.then(place); } catch (e) {}
+  }
 }
 
 /* ── Thumbnail strip ────────────────────────────────────────────────────────────────────────
@@ -2251,7 +3163,7 @@ function menuKeys(e) {
   items[at < 0 ? 0 : clamp(at + (e.key === 'ArrowDown' ? 1 : -1), 0, items.length - 1)].focus();
 }
 
-/* ── Toasts: one at a time, above the strip (or the window bottom in mirror mode). ──────── */
+/* ── Toasts: one at a time, above the strip (or the window bottom in the basic view). ───── */
 function toast(msg, o) {
   o = o || {};
   const kind = o.kind || 'info';
@@ -2411,10 +3323,9 @@ function render() {
 
   // Position: "Slide 3 of 49".
   E.pos.classList.toggle('is-hidden-slide', stage && hereHidden);
-  E.pos.classList.toggle('is-mirror', s.loaded && mirror && !s.mirror);
+  E.pos.classList.toggle('is-mirror', s.loaded && mirror);
   if (!s.loaded) { text(E.posMain, s.reloading ? E.posMain.textContent : ''); text(E.posOf, s.reloading ? E.posOf.textContent : ''); }
-  else if (mirror && s.mirror) { text(E.posMain, 'Slide ' + (s.mirror.pos + 1)); text(E.posOf, ' of ' + s.mirror.total); }
-  else if (mirror) { text(E.posMain, 'Mirror mode'); text(E.posOf, ''); }
+  else if (mirror) { text(E.posMain, 'Basic view'); text(E.posOf, ''); }
   else if (hereHidden) { text(E.posMain, 'Hidden slide'); text(E.posOf, ''); }
   else if (total) { text(E.posMain, 'Slide ' + (at + 1)); text(E.posOf, ' of ' + vis.length); }
 
@@ -2427,22 +3338,22 @@ function render() {
   E.btnAudienceClose.hidden = !s.audience;
   setShown(E.blackVeil, s.black);
 
-  text(E.curLabel, mirror ? (s.mirror ? 'Mirror mode' : '') : (hereHidden ? 'Hidden · ' : '') + (cur.label || ''));
+  text(E.curLabel, mirror ? '' : (hereHidden ? 'Hidden · ' : '') + (cur.label || ''));
   // Notes. While notes are being typed for the slide on screen, the panel is left alone.
   const typingNotes = s.editing && document.activeElement === E.notes && E.notes.__d === here;
   if (!typingNotes) {
-    const mn = mirror && s.mirror, empty = (stage && !cur.notes && !s.editing) || (mn && !mn.notes);
-    text(E.notes, mn ? (mn.notes || 'No notes') : mirror ? MIRROR_NOTE : (cur.notes || (empty ? 'No notes' : '')));
+    const empty = stage && !cur.notes && !s.editing;
+    text(E.notes, mirror ? MIRROR_NOTE : (cur.notes || (empty ? 'No notes' : '')));
     E.notes.__d = mirror ? undefined : here;
     E.notes.classList.toggle('is-empty', !!empty);
-    E.notes.classList.toggle('is-info', mirror && !mn);
+    E.notes.classList.toggle('is-info', mirror);
   }
-  const notesFor = mirror ? (s.mirror ? 'm' + s.mirror.pos : -1) : here;
+  const notesFor = mirror ? -1 : here;
   if (notesFor !== lastNotesFor) {
     // A new slide: its notes start at the top, and fade in.
     if (!typingNotes) {
       E.notes.scrollTop = 0;
-      if (lastNotesFor !== -1 && (stage || s.mirror)) animate(E.notes, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: EASE_OUT });
+      if (lastNotesFor !== -1 && stage) animate(E.notes, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: EASE_OUT });
     }
     lastNotesFor = notesFor === undefined ? -1 : notesFor;
   }
@@ -2680,11 +3591,11 @@ function presenterError(msg) {
 }
 
 // One tick a second: the clock, and the timer from wall-clock time.
-setInterval(() => { set({ now: new Date(), elapsed: timerNow() }); if (S.mode === 'mirror') refreshMirror(); }, 1000);
+setInterval(() => { set({ now: new Date(), elapsed: timerNow() }); }, 1000);
 
 E.dropText.textContent = isNative
-  ? 'Present a deck made with Claude: an HTML file, a folder exported with its images and videos, or a .zip export. Everything stays on this Mac.'
-  : 'Present a standalone deck HTML file. Everything stays on this computer. Folders with images and videos open in the Mac app.';
+  ? 'Present an HTML deck, made with Claude or another tool: a single file, a folder exported with its images and videos, or a .zip export. Everything stays on this Mac.'
+  : 'Present a standalone HTML deck, made with Claude or another tool. Everything stays on this computer. Folders with images and videos open in the Mac app.';
 E.dropHint.textContent = isNative ? 'or drop a file, folder or .zip anywhere · ⌘O' : 'or drop an HTML file anywhere';
 
 // For the self-test: where the panels are, and whether any of them runs into another.
@@ -2763,7 +3674,7 @@ window.Presenter = {
     if (!el) { setEditing(false); return null; }
     const before = el.textContent;
     el.textContent = text; commit(el);
-    if (typeof notesText === 'string') { E.notes.textContent = notesText; commitNotes(); }
+    if (typeof notesText === 'string') { E.notes.classList.remove('is-empty'); E.notes.textContent = notesText; commitNotes(); }
     setEditing(false);
     return { before, edited: countEdits() };
   },
@@ -2778,15 +3689,18 @@ window.Presenter = {
     })) : null;
     const imgs = list => list.filter(i => !/^data:/.test(i.src)).map(i => ({ ok: i.complete && i.naturalWidth > 0, src: i.src.split('/').slice(-2).join('/') }));
     const idx = d => { const x = stageOf(d); return x && typeof x.index === 'number' ? x.index : null; };
+    const how = d => { const x = d && stageOf(d); return x && x.__dpAdapter ? x.__dpAdapter.strategy || '' : null; };
     const boxes = [...E.strip.querySelectorAll('.t-box')];
     return {
       loaded: S.loaded, loading: S.loading, error: S.error, mode: S.mode, name: S.fileName, slides: S.slides.length,
-      mirror: S.mode === 'mirror' ? S.mirror || null : undefined,
+      // An adapted deck (not <deck-stage>): what it was taken for and how each view moves it.
+      adapter: adaptHint ? { kind: adaptHint.kind, container: adaptHint.containerSelector, activeTokens: adaptHint.activeTokens,
+        size: adaptHint.size, strategy: { cur: how(cd), next: how(nd), audience: how(ad) } } : null,
       position: S.i, deckIndex: S.order[S.i], curIndex: idx(cd), nextIndex: idx(nd), audience: audienceOpen(),
       audienceIndex: idx(ad), black: S.black, timerRunning: S.running, canSave: S.canSave,
       order: S.order.map(d => (S.slides[d] || {}).label),
       label: (S.slides[S.order[S.i]] || {}).label || '', notes: (S.slides[S.order[S.i]] || {}).notes || '',
-      thumbs: boxes.length, thumbsFilled: boxes.filter(b => b.shadowRoot && b.shadowRoot.querySelector('section')).length,
+      thumbs: boxes.length, thumbsFilled: boxes.filter(b => b.shadowRoot && b.shadowRoot.querySelector('[data-deck-active]')).length,
       curMedia: media(cd), audMedia: media(ad), nextMedia: media(nd),
       curImages: cd ? imgs([...cd.images]) : null, audImages: ad ? imgs([...ad.images]) : null,
       thumbImages: imgs(boxes.flatMap(b => b.shadowRoot ? [...b.shadowRoot.querySelectorAll('img')] : [])),

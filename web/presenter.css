@@ -445,7 +445,7 @@ html:not(.is-reordering) .thumb:hover .t-grip { opacity: .85; }
 .thumb.caret-l .t-caret { display: block; left: -8px; }
 .thumb.caret-r .t-caret { display: block; right: -8px; }
 
-/* Mirror mode: decks that do not use <deck-stage>. Only the live view and key forwarding remain. */
+/* The basic view (mirror mode): pages whose slides could not be found. Only the live view and key forwarding remain. */
 .is-mirror .stage-only, .is-mirror .foot { display: none !important; }
 
 /* ── Overlays ───────────────────────────────────────────────────────────────────────────── */

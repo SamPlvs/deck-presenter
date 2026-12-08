@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the community garden works</title>
+<!--
+  Regression fixture for Deck Presenter: an ordinary article page, not a deck (README.md in this
+  folder). It must stay in the plain fallback view. It deliberately has things a slide detector
+  could mistake for slides: several <section>s with headings, a grid of sibling cards, a nav
+  link with class "active", in-page #links, a collapsed <details> and a small script.
+-->
+<style>
+  :root { --ink: #1E2421; --muted: #5C6660; --line: #DCE3DE; --accent: #2F7D4F; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; color: var(--ink); background: #FBFCFA; line-height: 1.6; }
+  header { border-bottom: 1px solid var(--line); background: #fff; position: sticky; top: 0; }
+  .bar { max-width: 960px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; gap: 24px; }
+  .logo { font-weight: 700; color: var(--accent); text-decoration: none; }
+  nav ul { list-style: none; display: flex; gap: 18px; margin: 0; padding: 0; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 15px; }
+  nav a.active { color: var(--ink); font-weight: 600; border-bottom: 2px solid var(--accent); }
+  .menu-toggle { display: none; margin-left: auto; }
+  article { max-width: 720px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 40px; line-height: 1.15; margin: 0 0 12px; }
+  .byline { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 26px; margin: 40px 0 10px; }
+  figure { margin: 28px 0; }
+  figure svg { width: 100%; height: auto; display: block; border-radius: 8px; background: #EEF5F0; }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; margin: 20px 0; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: #fff; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  details { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 12px 0; background: #fff; }
+  footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; text-align: center; padding: 24px; }
+  @media (max-width: 640px) { nav { display: none; } nav.open { display: block; } .menu-toggle { display: inline-block; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="logo" href="#top">Elm Street Garden</a>
+    <nav id="site-nav" aria-label="Site">
+      <ul>
+        <li><a class="active" href="#how">How it works</a></li>
+        <li><a href="#plots">Plots</a></li>
+        <li><a href="#tools">Tools</a></li>
+        <li><a href="#faq">Questions</a></li>
+      </ul>
+    </nav>
+    <button class="menu-toggle" aria-controls="site-nav" aria-expanded="false">Menu</button>
+  </div>
+</header>
+<article id="top">
+  <h1>How the Community Garden Works</h1>
+  <p class="byline">Updated in March · five minute read</p>
+  <p>The garden is run by its members. Everyone who has a plot gives two hours a month to shared jobs, and in return gets water, tools, compost and a lot of advice they did not ask for.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 220" role="img" aria-label="Garden layout">
+      <rect x="20" y="20" width="180" height="80" rx="6" fill="#9CC5A1"/><rect x="230" y="20" width="180" height="80" rx="6" fill="#9CC5A1"/>
+      <rect x="440" y="20" width="180" height="80" rx="6" fill="#C9DFA7"/><rect x="20" y="120" width="390" height="80" rx="6" fill="#B5D3B8"/>
+      <circle cx="530" cy="160" r="40" fill="#7FB3D5"/>
+    </svg>
+    <figcaption>The layout: six raised beds, the long bed by the fence and the water tank.</figcaption>
+  </figure>
+
+  <section id="how">
+    <h2>Joining</h2>
+    <p>Put your name on the list at the shed or at the spring open day. Plots come free most autumns, and new members are paired with someone who has been here a while.</p>
+  </section>
+
+  <section id="plots">
+    <h2>Plots and Beds</h2>
+    <p>There are three kinds of space, and you can swap between them at the end of a season.</p>
+    <div class="cards">
+      <div class="card"><h3>Raised bed</h3><p>Waist high, good for salad and herbs.</p></div>
+      <div class="card"><h3>Ground plot</h3><p>Room for potatoes, beans and squash.</p></div>
+      <div class="card"><h3>Shared bed</h3><p>Flowers for the bees, looked after by everyone.</p></div>
+    </div>
+  </section>
+
+  <section id="tools">
+    <h2>Tools and Water</h2>
+    <p>The shed code changes every season and is sent to members by text. Please rinse tools before putting them back, and turn the tank tap off at the wall.</p>
+  </section>
+
+  <section id="faq">
+    <h2>Common Questions</h2>
+    <details><summary>Can I bring my dog?</summary><p>Yes, on a lead and out of the beds.</p></details>
+    <details><summary>What if I go away for the summer?</summary><p>Tell the coordinator and a neighbour will water for you.</p></details>
+  </section>
+</article>
+<footer>Elm Street Garden · run by volunteers since 2011</footer>
+<script>
+  // Small menu toggle for narrow windows.
+  document.querySelector('.menu-toggle').addEventListener('click', function () {
+    var nav = document.getElementById('site-nav'), open = nav.classList.toggle('open');
+    this.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+{
+  "$comment": "What Deck Presenter should find in each fixture in this folder. See README.md. presenter: 'full' = slide strip, next slide, notes, editing, reorder, hide and save; 'fallback' = the plain mirror view. slideSelector finds the slides in the file (leafOnly: only elements with no slide inside them). headings and notes are per slide in file order; notes are plain text, '' for none. hash is the deck's own URL hash on each slide when it moved there itself (null: the deck never changes the URL).",
+  "stage-on.html": {
+    "presenter": "full",
+    "slides": 5,
+    "slideSize": [1920, 1080],
+    "slideSelector": "#stage > section",
+    "headings": ["Tidewater Field Guide", "Three Things We Measured", "A Live Figure", "Video Walkthrough", "What Happens Next"],
+    "notes": ["", "", "", "", ""],
+    "notesReadable": false,
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4", "#5"],
+    "deckChrome": ["#pv-bar", "#pv-count", "#pv-hint", "#pv-notes", "#pv-list"]
+  },
+  "reveal-mini.html": {
+    "presenter": "full",
+    "slides": 5,
+    "slideSize": [1280, 720],
+    "slideSelector": ".reveal .slides section",
+    "leafOnly": true,
+    "headings": ["Northwind Quarterly", "Pipeline Health", "Pipeline Detail", "Customer Voices", "Thank You"],
+    "notes": [
+      "Open with the headline: revenue grew for the fourth quarter in a row.",
+      "Point at the third bar: that is the new northern region.",
+      "Only go into detail here if someone asks about churn.",
+      "Read the quote slowly, then pause before the video.",
+      ""
+    ],
+    "notesReadable": true,
+    "initialHash": "",
+    "hash": ["", "#/1", "#/1/1", "#/2", "#/3"],
+    "deckChrome": [".reveal .progress", ".reveal .slide-number"]
+  },
+  "active-class.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": ".deck > .slide",
+    "headings": ["Orchard Planning Kickoff", "Soil and Water", "Planting Calendar", "Budget Snapshot"],
+    "notes": ["Welcome everyone and thank the volunteers from last spring.", "Mention the drainage survey and the two wet corners.", "", ""],
+    "notesReadable": true,
+    "initialHash": "",
+    "hash": null,
+    "deckChrome": [".nav"]
+  },
+  "display-toggle.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": null,
+    "slideSelector": "#slides > section",
+    "headings": ["Lantern Workshop", "Materials", "Assembly Steps", "Questions"],
+    "notes": ["", "", "", ""],
+    "notesReadable": true,
+    "initialHash": "",
+    "hash": null,
+    "deckChrome": ["#pageno"]
+  },
+  "scroll-snap.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": null,
+    "slideSelector": "main > section",
+    "headings": ["Glacier Survey 2026", "Field Sites", "Ice Thickness", "Next Season"],
+    "notes": ["", "", "", ""],
+    "notesReadable": true,
+    "initialHash": "",
+    "hash": null,
+    "anchors": ["#survey", "#sites", "#thickness", "#next-season"],
+    "deckChrome": ["nav.toc"]
+  },
+  "marp-like.html": {
+    "presenter": "full",
+    "slides": 5,
+    "slideSize": [1280, 720],
+    "slideSelector": "div.marpit > svg[data-marpit-svg] > foreignObject > section",
+    "headings": ["Compiler Night School", "Lexing", "Parsing", "Code Generation", "Homework"],
+    "notes": ["Remind everyone that the room closes at nine.", "Ask who has written a tokenizer before.", "", "Show the generated assembly on the projector.", ""],
+    "notesReadable": true,
+    "initialHash": "#1",
+    "hash": ["#1", "#2", "#3", "#4", "#5"],
+    "deckChrome": [".bespoke-marp-osc", ".bespoke-progress-parent"]
+  },
+  "not-a-deck.html": {
+    "presenter": "fallback",
+    "headings": ["How the Community Garden Works"]
+  }
+}
