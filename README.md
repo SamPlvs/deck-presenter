@@ -72,8 +72,7 @@ Decks that don't use `<deck-stage>` get the same presenter when their slides can
 The presenter moves these decks through their own controls (their API, their slide number
 in the address such as `#3`, or their arrow keys), so anything a deck does when a slide comes
 up still happens. A slide's name in the strip is its `data-label`, else its first heading.
-Notes come from `data-speaker-notes`, `data-notes` or a `.notes` element in the slide. The
-deck's own floating hints, notes and slide list are hidden in every view, and its slide
+The deck's own floating hints, notes and slide list are hidden in every view, and its slide
 counter, progress bar and controls in your own views. The audience screen shows those as the
 deck draws them while the slides run in the file's order with none hidden; they count in the
 file's order, so once slides are moved or hidden they're hidden there too.
@@ -84,9 +83,36 @@ the deck's own notes where it keeps them on the slide or, for Marp, beside it). 
 slide stays a top-level or a vertical slide, as it was. Hidden slides are skipped when you
 present the saved file in Deck Presenter; opened in a browser on its own, a deck from another
 tool still shows them, because its own controls don't know the mark. A deck that keeps slide
-titles or notes in its script (for its own slide list, say) also still lists them in the old
-order there. A deck that builds its slides with a script while it runs (remark, for example)
+titles in its script (for its own slide list, say) also still lists them in the old order
+there. A deck that builds its slides with a script while it runs (remark, for example)
 can be presented and changed, but not saved back into its file.
+
+## Speaker notes
+
+The presenter finds a deck's speaker notes wherever it keeps them:
+
+- **On each slide:** `data-speaker-notes` (what Deck Presenter writes), `data-notes`,
+  `data-note`, `data-presenter-notes`, an `<aside class="notes">`, an element such as
+  `.speaker-notes` or `.presenter-notes`, a `<template class="notes">`, a
+  `<script type="text/notes">`, or an `<aside>` the deck keeps hidden.
+- **In the deck's script:** a list matched to the slides by position (`NOTES = ['…', …]`, even
+  inside the script's own function), slide records with a notes field
+  (`slides: [{ title, notes }, …]`), a map keyed by slide id or number, or a JSON block. The
+  script's text is read, not run.
+- **Only in the deck's own notes panel**, filled by its script as each slide comes up: read
+  as your views reach each slide, so a slide's notes appear once it's next or on screen.
+
+Notes written as HTML show as text, a blank line between paragraphs. When you reorder and
+save, notes stay with their slides: a notes list in the script is put in the new order, with
+edited notes in place, so the deck's own notes panel agrees when it's opened in a browser.
+Where the deck's notes can't be rewritten (slide records, a map, a JSON block, or a list its
+script builds), each slide gets its notes as `data-speaker-notes`, which Deck Presenter reads
+first; the deck's own notes panel then still follows the old order when it's opened in a
+browser. Before a deck that shows notes only in its own panel is saved in a new order, the next
+slide view steps through the slides once to read them all.
+
+Not read: slide records that hold functions as well as text, inside the script's own function
+(the same records as a page variable are read).
 
 ## Keyboard
 

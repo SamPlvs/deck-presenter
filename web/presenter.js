@@ -912,6 +912,8 @@ function openDeck(d) {
   html = typeof d.text === 'string' ? d.text : null;
   secs = null; edits = {}; orig = {}; thumbNodes = {}; thumbVer = {}; thumbSheet = null; thumbCSS = ''; thumbLinks = [];
   adaptHint = null; adaptLearned = null;
+  if (liveNotes) clearTimeout(liveNotes.timer);
+  noteSrc = []; noteHome = []; scriptNotes = null; liveNotes = null;
   hist = []; fut = []; postUndo();
   if (drag) cancelDrag();
   E.strip.textContent = ''; stripSig = ''; thumbEls.clear(); lastOrderSig = '';
@@ -996,7 +998,13 @@ function waitStage(fr, t, detect) {
 
 // Notes come from data-speaker-notes on each slide, else the deck's #speaker-notes JSON array,
 // else an <aside class="notes"> inside the slide. An adapted deck also has data-notes, .notes
-// inside the slide, Marp's notes and reveal.js's own notes.
+// inside the slide, Marp's notes and reveal.js's own notes. Then, for a slide still without
+// notes: other notes attributes and elements on the slide (a hidden <aside>, say), and notes the
+// deck keeps in its script (see "Notes kept elsewhere" below). noteSrc records where each came from.
+let noteSrc = [];        // per slide in file order: where its notes came from ('' for none)
+let noteHome = [];       // per slide: where the deck itself keeps its notes, for saving edits there too
+let scriptNotes = null;  // the list, records or map in the deck's script that notes came from
+let liveNotes = null;    // a deck that only shows notes in its own panel: what has been read from it
 function notesFor(doc, ss, st) {
   let json = null;
   try {
@@ -1004,20 +1012,530 @@ function notesFor(doc, ss, st) {
     if (tag) { const p = JSON.parse(tag.textContent || '[]'); if (Array.isArray(p)) json = p; }
   } catch (e) {}
   const sh = st && st.__dpAdapter ? st.__dpShim : null;
-  return ss.map((s, i) => {
-    const a = s.getAttribute('data-speaker-notes');
-    if (a !== null) return a;
-    if (json && typeof json[i] === 'string') return json[i];
+  const src = ss.map(() => ''), home = ss.map(() => '');
+  // The deck's own notes for a slide, wherever it keeps them on the slide.
+  const own = (s, i) => {
     const n = s.querySelector(':scope > aside.notes, :scope > .speaker-notes');
-    if (n) return n.textContent.trim();
-    if (!sh) return '';
-    const dn = s.getAttribute('data-notes');
-    if (dn !== null) return dn.trim();
-    const m = s.querySelector(':scope > .notes, aside.notes');
-    if (m) return m.textContent.trim();
-    try { if (sh.prof && sh.prof.notes) return String(sh.prof.notes(sh.w, s, i, doc) || '').trim(); } catch (e) {}
+    if (n) return { t: n.textContent.trim(), src: 'aside.notes' };
+    if (sh) {
+      const dn = s.getAttribute('data-notes');
+      if (dn !== null) return { t: dn.trim(), src: 'data-notes' };
+      const m = s.querySelector(':scope > .notes:not(template), aside.notes');
+      if (m) return { t: m.textContent.trim(), src: 'notes-el' };
+      try { if (sh.prof && sh.prof.notes) { const t = String(sh.prof.notes(sh.w, s, i, doc) || '').trim(); if (t) return { t, src: 'deck' }; } } catch (e) {}
+    }
+    const o = slideOwnNotes(s);
+    return o && o.t ? o : null;
+  };
+  const out = ss.map((s, i) => {
+    const h = own(s, i);
+    if (h) home[i] = h.src;
+    const a = s.getAttribute('data-speaker-notes');
+    if (a !== null) { src[i] = 'attr'; return a; }
+    if (json && typeof json[i] === 'string') { src[i] = 'json'; return json[i]; }
+    if (h) { src[i] = h.src; return h.t; }
     return '';
   });
+  // Notes in the deck's script fill the slides that have no notes of any kind. An adapted deck's
+  // script is read even when every slide has notes, so an edited note is saved into it too.
+  scriptNotes = null;
+  if (out.some((t, i) => !t && !src[i]) || (sh && src.some(x => x === 'attr'))) {
+    const found = notesInScripts(doc, ss);
+    if (found) {
+      scriptNotes = found;
+      fillFromScript(found, ss, out, src, home);
+    }
+  }
+  noteSrc = src; noteHome = home;
+  // An adapted deck with no notes to read anywhere (beyond notes saved on its slides by Deck
+  // Presenter), but a notes panel of its own that its script fills as each slide comes up: the
+  // notes are read from that panel as the views reach each slide.
+  liveNotes = null;
+  if (sh && !scriptNotes && out.some(t => !t) && out.every((t, i) => !t || src[i] === 'attr') && findNotesPanel(doc, st))
+    liveNotes = { seen: new Map(), from: new Set(), tried: new Set(), last: new Map(), timer: 0, retry: 0 };
+  return out;
+}
+
+// Slides without notes of any kind take theirs from the script. Slide records whose "note" is text
+// already on the slide (a caption, say) aren't speaker notes.
+function fillFromScript(found, ss, out, src, home) {
+  const onSlide = i => { const x = found.texts[i].replace(/\s+/g, ' ').trim(); return x.length > 3 && (ss[i].textContent || '').replace(/\s+/g, ' ').includes(x); };
+  let n = 0;
+  out.forEach((t, i) => {
+    if (found.kind === 'list' && !home[i]) home[i] = 'script';
+    if (t || src[i] || !found.texts[i] || (found.kind === 'records' && onSlide(i))) return;
+    out[i] = found.texts[i]; src[i] = 'script'; if (!home[i]) home[i] = 'script'; n++;
+  });
+  return n;
+}
+// Notes a script sets a little after the page loads: looked for again, twice.
+function laterScriptNotes(t) {
+  [1500, 4000].forEach(ms => setTimeout(() => {
+    if (t !== token || scriptNotes || !S.loaded || S.mode !== 'stage') return;
+    const doc = docOf(E.cur), ss = secsOf(doc);
+    if (!ss.length || ss.length !== S.slides.length) return;
+    const found = notesInScripts(doc, ss);
+    if (!found) return;
+    scriptNotes = found;
+    const out = S.slides.map((sl, d) => (edits[d] && edits[d].notes) ? edits[d].notes.h : sl.notes || '');
+    if (!fillFromScript(found, ss, out, noteSrc, noteHome)) return;
+    set({ slides: S.slides.map((sl, d) => out[d] === (sl.notes || '') ? sl : Object.assign({}, sl, { notes: out[d] })) });
+  }, ms));
+}
+
+/* ── Notes kept elsewhere ───────────────────────────────────────────────────────────────────
+   Decks that don't put notes on their slides keep them:
+   - on the slide in another form: data-note, data-presenter-notes, a <template class="notes">,
+     a <script type="text/notes">, an element such as .presenter-notes, or an <aside> the deck
+     hides (it shows it in its own notes panel);
+   - in their script, matched to slides by position (NOTES = ['…', …]), as slide records with a
+     notes field (SLIDES = [{ title, notes }, …]), or as a map keyed by slide id or number. The
+     list may be a page variable, inside a closure, or in a JSON block; it is read from the page
+     when it can be, else from the script's text, without running any of it;
+   - only in their own notes panel, filled by their script as each slide comes up (see liveNotes). */
+const NOTES_NAME = /^(?:speaker|presenter|slide|slides|talk|deck|page|script|my|all|the)?[_$]?notes?(?:[_$]?(?:html|text|list|data|array|by[_]?slide))?$/i;
+const NOTES_FIELD = /^(?:speaker|presenter)?[_]?notes?(?:[_]?(?:html|text|md|markdown))?$/i;
+const RECORDS_NAME = /^(?:slides?|deck|pages?|scenes?|steps?|data|content|outline|talk)(?:[_]?(?:data|list|info|meta|spec))?$/i;
+const NOTE_ATTRS = ['data-note', 'data-speaker-note', 'data-presenter-notes', 'data-notes'];
+const NOTE_ELS = ':scope > .presenter-notes, :scope > .slide-notes, :scope > .speaker-note, :scope > .speakernotes, ' +
+  ':scope > template.notes, :scope > template[data-notes], :scope > script[type="text/notes"], :scope > script[type="text/speaker-notes"], ' +
+  ':scope > script[type="text/x-notes"], :scope > script[type="text/x-speaker-notes"]';
+const HTMLISH = /<\/?(?:p|br|div|span|ul|ol|li|em|strong|b|i|a|h[1-6]|blockquote|code|small|mark|q|cite|sup|sub)\b[^>]*>/i;
+const NO_NOTES = /^[\s(\[{*_~\u2013\u2014-]*(?:this slide has )?no (?:speaker |presenter )?notes?\b|^no notes for this slide\b|^there are no (?:speaker )?notes\b/i;
+
+// Notes as the panel shows them: plain text, a blank line between paragraphs, list items on lines.
+function noteText(v) {
+  if (v == null) return '';
+  if (Array.isArray(v)) return v.map(noteText).filter(Boolean).join('\n\n');
+  if (typeof v === 'number') return String(v);
+  if (typeof v !== 'string') return '';
+  if (HTMLISH.test(v)) return htmlToNotes(v);
+  // Plain text with entities (&amp;, say): decoded, line breaks kept.
+  if (/&(?:[a-z]+|#\d+|#x[0-9a-f]+);/i.test(v)) { const ta = document.createElement('textarea'); ta.innerHTML = v; return ta.value.trim(); }
+  return v.trim();
+}
+function htmlToNotes(h) {
+  let body;
+  try { body = new DOMParser().parseFromString('<!DOCTYPE html><body>' + h, 'text/html').body; } catch (e) { return String(h).trim(); }
+  let out = '';
+  const BLOCK = /^(?:P|DIV|UL|OL|H[1-6]|BLOCKQUOTE|SECTION|ARTICLE|PRE|DL|FIGURE|HEADER|FOOTER|TABLE)$/;
+  const LINE = /^(?:LI|DT|DD|TR|FIGCAPTION)$/;
+  const walk = n => {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) { out += c.nodeValue.replace(/\s+/g, ' '); continue; }
+      if (c.nodeType !== 1) continue;
+      const t = c.tagName;
+      if (t === 'BR') { out += '\n'; continue; }
+      if (/^(?:SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(t)) continue;
+      const block = BLOCK.test(t), line = LINE.test(t);
+      if (block) out += '\n\n'; else if (line) out += '\n';
+      if (t === 'LI') out += '• ';
+      walk(c);
+      if (block) out += '\n\n';
+    }
+  };
+  walk(body);
+  return out.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+// A slide's notes in a form the first sources don't cover.
+function slideOwnNotes(s) {
+  for (const a of NOTE_ATTRS) { const v = s.getAttribute(a); if (v !== null && v.trim()) return { t: noteText(v), src: 'attr:' + a }; }
+  let el = null; try { el = s.querySelector(NOTE_ELS); } catch (e) {}
+  if (el) return { t: noteText(el.tagName === 'SCRIPT' ? el.textContent : el.innerHTML), src: 'el' };
+  // An <aside> straight inside the slide that the deck keeps hidden is its notes.
+  const w = s.ownerDocument && s.ownerDocument.defaultView;
+  const as = [...s.children].filter(c => c.tagName === 'ASIDE' && (c.hidden || (w && w.getComputedStyle(c).display === 'none' && !narrowOnly(c))));
+  if (as.length === 1) return { t: noteText(as[0].innerHTML), src: 'aside' };
+  return null;
+}
+// Hidden only by a rule inside a width media query (a sidebar a narrow view folds away): not notes.
+function narrowOnly(el) {
+  let any = false, plain = false;
+  const walk = (list, media) => {
+    for (const r of list) {
+      if (r.cssRules && r.media) walk(r.cssRules, media || /width/.test(r.media.mediaText));
+      else if (r.selectorText && /none/.test(r.style.display)) {
+        let ok = false; try { ok = el.matches(r.selectorText); } catch (e) {}
+        if (ok) { any = true; if (!media) plain = true; }
+      }
+    }
+  };
+  for (const sh of el.ownerDocument.styleSheets) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } walk(rules, false); }
+  return any && !plain && el.style.display !== 'none';
+}
+
+// Reads a JavaScript literal (array, object, string, number, true, false, null, strings joined
+// with +, comments) from src at i0 without running anything; anything else (a call, a variable,
+// a template with ${…}, a method) is refused. Returns { v, end, items }, items being the
+// [start, end) of each element of the outer array, or null.
+function readLiteral(src, i0) {
+  const n = src.length;
+  let i = i0;
+  const items = [];
+  const fail = () => { throw new Error('not a literal'); };
+  const ws = () => {
+    for (;;) {
+      const c = src.charCodeAt(i);
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 0xA0 || c === 0xFEFF || c === 0x2028 || c === 0x2029 || c === 11 || c === 12) { i++; continue; }
+      if (c === 47 && src.charCodeAt(i + 1) === 47) { const j = src.indexOf('\n', i); i = j < 0 ? n : j; continue; }
+      if (c === 47 && src.charCodeAt(i + 1) === 42) { const j = src.indexOf('*/', i + 2); if (j < 0) fail(); i = j + 2; continue; }
+      return;
+    }
+  };
+  const str = () => {
+    const q = src.charCodeAt(i++);
+    let out = '', from = i;
+    for (;;) {
+      if (i >= n) fail();
+      const c = src.charCodeAt(i);
+      if (c === q) { out += src.slice(from, i); i++; return out; }
+      if (c === 92) {
+        out += src.slice(from, i);
+        const e = src[i + 1]; i += 2;
+        if (e === 'n') out += '\n'; else if (e === 't') out += '\t'; else if (e === 'r') out += '\r';
+        else if (e === 'b') out += '\b'; else if (e === 'f') out += '\f'; else if (e === 'v') out += '\v';
+        else if (e === '0' && !/[0-9]/.test(src[i] || '')) out += '\0';
+        else if (e === 'x') { const h = src.substr(i, 2); if (!/^[0-9a-f]{2}$/i.test(h)) fail(); out += String.fromCharCode(parseInt(h, 16)); i += 2; }
+        else if (e === 'u') {
+          if (src[i] === '{') { const j = src.indexOf('}', i); const h = src.slice(i + 1, j); if (j < 0 || !/^[0-9a-f]{1,6}$/i.test(h)) fail(); out += String.fromCodePoint(parseInt(h, 16)); i = j + 1; }
+          else { const h = src.substr(i, 4); if (!/^[0-9a-f]{4}$/i.test(h)) fail(); out += String.fromCharCode(parseInt(h, 16)); i += 4; }
+        }
+        else if (e === '\r') { if (src[i] === '\n') i++; }
+        else if (e === '\n' || e === '\u2028' || e === '\u2029') { /* a line continuation */ }
+        else if (e === undefined) fail();
+        else out += e;
+        from = i; continue;
+      }
+      if (q === 96 && c === 36 && src.charCodeAt(i + 1) === 123) fail();
+      if (q !== 96 && (c === 10 || c === 13)) fail();
+      i++;
+    }
+  };
+  const num = () => {
+    const m = /^[-+]?(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][-+]?\d+)?)/.exec(src.slice(i, i + 64));
+    if (!m) fail(); i += m[0].length; return Number(m[0].replace(/_/g, ''));
+  };
+  const ident = () => { const m = /^[A-Za-z_$][\w$]*/.exec(src.slice(i, i + 256)); if (!m) fail(); i += m[0].length; return m[0]; };
+  const put = (o, k, v) => Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+  const value = depth => {
+    if (depth > 24) fail();
+    ws();
+    const c = src[i];
+    let v;
+    if (c === '[') {
+      i++; v = [];
+      for (;;) {
+        ws();
+        if (src[i] === ']') { i++; break; }
+        if (src[i] === ',') { i++; v.push(undefined); if (depth === 0) items.push(null); continue; }
+        const s0 = i; v.push(value(depth + 1)); if (depth === 0) items.push([s0, i]);
+        ws();
+        if (src[i] === ',') { i++; continue; }
+        if (src[i] === ']') { i++; break; }
+        fail();
+      }
+    } else if (c === '{') {
+      i++; v = {};
+      for (;;) {
+        ws();
+        if (src[i] === '}') { i++; break; }
+        const ch = src[i];
+        const k = ch === '"' || ch === "'" ? str() : /[0-9]/.test(ch) ? String(num()) : ident();
+        ws(); if (src[i] !== ':') fail(); i++;
+        put(v, k, value(depth + 1));
+        ws();
+        if (src[i] === ',') { i++; continue; }
+        if (src[i] === '}') { i++; break; }
+        fail();
+      }
+    } else if (c === '"' || c === "'" || c === '`') v = str();
+    else if (c !== undefined && /[-+.0-9]/.test(c)) v = num();
+    else { const w = ident(); if (w === 'null') v = null; else if (w === 'true') v = true; else if (w === 'false') v = false; else if (w === 'undefined') v = undefined; else fail(); }
+    // Strings joined with +.
+    for (;;) {
+      const save = i; ws();
+      if (src[i] === '+' && src[i + 1] !== '+' && src[i + 1] !== '=') {
+        i++; const w = value(depth);
+        if (typeof v !== 'string' && typeof w !== 'string') fail();
+        v = String(v) + String(w); continue;
+      }
+      i = save; break;
+    }
+    return v;
+  };
+  try {
+    const v = value(0);
+    const end = i;
+    ws();
+    // Used in an expression (NOTES = [...].map(...), say): not the list as written.
+    if (i < n && /[.(\[?*\/%&|^<>=!+\-`]/.test(src[i])) return null;
+    return { v, end, items };
+  } catch (e) { return null; }
+}
+// The lists, records and maps a script assigns to a name that may hold notes.
+function notesCandidates(text) {
+  const out = [];
+  if (!text || text.length > 12e6) return out;
+  // A name starts after a character that can't be part of it, so a long run of letters is passed
+  // over once, not tried from every position.
+  const re = /(?:(?:^|[^\w$])([A-Za-z_$][\w$]*)|"([\w$-]+)"|'([\w$-]+)')\s*[:=]\s*(?:Object\.freeze\(\s*)?(?=[\[{])/g;
+  let m, named = 0, others = 0;
+  while ((m = re.exec(text)) && named < 60 && others < 400) {
+    const name = m[1] || m[2] || m[3];
+    const isNotes = NOTES_NAME.test(name);
+    if (!isNotes && !RECORDS_NAME.test(name)) continue;
+    const lit = readLiteral(text, re.lastIndex);
+    if (!lit) continue;
+    // Chart data and other lists of numbers: passed over, not counted.
+    if (Array.isArray(lit.v) && lit.v.length && lit.v.every(x => typeof x === 'number')) { re.lastIndex = lit.end; continue; }
+    if (isNotes) named++; else others++;
+    out.push({ name, at: m.index + (m[1] ? m[0].indexOf(m[1]) : 0), start: re.lastIndex, end: lit.end, v: lit.v, items: lit.items });
+    re.lastIndex = lit.end;
+  }
+  if (out.length < 2) return out;
+  // A list in a comment or inside a string (an old copy, say) gives way to a real one of that name.
+  const gaps = codeGaps(text);
+  const inGap = k => { let lo = 0, hi = gaps.length - 1; while (lo <= hi) { const md = (lo + hi) >> 1; if (gaps[md][1] <= k) lo = md + 1; else if (gaps[md][0] > k) hi = md - 1; else return true; } return false; };
+  const code = out.filter(c => !inGap(c.at));
+  return out.filter(c => !inGap(c.at) || !code.some(x => x.name === c.name));
+}
+// The comments, strings and regular expressions in a script, as [start, end) ranges.
+function codeGaps(t) {
+  const r = [], n = t.length;
+  let i = 0, prev = '';
+  while (i < n) {
+    const c = t[i];
+    if (c === '/' && t[i + 1] === '/') { const j = t.indexOf('\n', i), e = j < 0 ? n : j; r.push([i, e]); i = e; continue; }
+    if (c === '/' && t[i + 1] === '*') { const j = t.indexOf('*/', i + 2), e = j < 0 ? n : j + 2; r.push([i, e]); i = e; continue; }
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < n && t[j] !== c) { if (t[j] === '\\') j++; else if (c !== '`' && t[j] === '\n') break; j++; }
+      r.push([i, j]); i = j + 1; prev = c; continue;
+    }
+    if (c === '/' && (!prev || /[(,=:\[!&|?{};]/.test(prev))) {
+      let j = i + 1, k = false;
+      while (j < n && t[j] !== '\n') { const d = t[j]; if (d === '\\') j++; else if (d === '[') k = true; else if (d === ']') k = false; else if (d === '/' && !k) break; j++; }
+      r.push([i, j]); i = j + 1; prev = '/'; continue;
+    }
+    if (c > ' ') prev = c;
+    i++;
+  }
+  return r;
+}
+// Notes for each slide from a value found in a script, or null.
+function notesFromValue(name, v, ss, depth) {
+  const N = ss.length;
+  if (Array.isArray(v)) {
+    if (v.length !== N) return null;
+    if (NOTES_NAME.test(name) && v.every(x => x == null || typeof x === 'string' || typeof x === 'number' || (Array.isArray(x) && x.every(y => typeof y === 'string'))))
+      return { kind: 'list', texts: v.map(noteText) };
+    const objs = v.filter(x => x && typeof x === 'object' && !Array.isArray(x));
+    if (objs.length * 2 >= N) {
+      const count = {};
+      objs.forEach(o => Object.keys(o).forEach(k => { if (NOTES_FIELD.test(k) && (typeof o[k] === 'string' || Array.isArray(o[k]))) count[k] = (count[k] || 0) + 1; }));
+      const field = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+      if (field) return { kind: 'records', field, texts: v.map(x => x && typeof x === 'object' ? noteText(x[field]) : '') };
+    }
+    return null;
+  }
+  if (!v || typeof v !== 'object') return null;
+  if (NOTES_NAME.test(name)) { const r = notesByKey(v, ss, name); if (r) return r; }
+  if (depth < 3) {
+    for (const k of Object.keys(v)) {
+      if (!NOTES_NAME.test(k) && !RECORDS_NAME.test(k) && !(v[k] && typeof v[k] === 'object' && !Array.isArray(v[k]))) continue;
+      let r = null; try { r = notesFromValue(k, v[k], ss, depth + 1); } catch (e) {}
+      if (r) { r.path = [k].concat(r.path || []); return r; }
+    }
+  }
+  return null;
+}
+// A map of notes keyed by slide id (or data-id, data-slide, data-name), or by slide number.
+let keyText = '';  // the script being read, for notesByKey
+function notesByKey(o, ss, name) {
+  const keys = Object.keys(o).filter(k => o[k] == null || typeof o[k] === 'string' || Array.isArray(o[k]));
+  if (!keys.length) return null;
+  const at = new Map();
+  ss.forEach((s, i) => ['id', 'data-id', 'data-slide', 'data-name', 'data-key'].forEach(a => { const x = s.getAttribute(a); if (x && !at.has(x)) at.set(x, i); }));
+  const hit = keys.filter(k => at.has(k));
+  if (hit.length && hit.length * 2 >= keys.length) {
+    const texts = ss.map(() => '');
+    hit.forEach(k => { texts[at.get(k)] = noteText(o[k]); });
+    return { kind: 'map', texts };
+  }
+  // By number: 0, 1, 2… or 1, 2, 3…, or slide-1, slide2, s3 (counted from 1).
+  const numOf = k => /^\d+$/.test(k) ? { n: +k, word: false } : (/^(?:slide|s|page|p)[-_]?(\d+)$/i.exec(k) || [])[1] !== undefined ? { n: +/(\d+)$/.exec(k)[1], word: true } : null;
+  const nums = keys.map(numOf);
+  if (nums.every(Boolean)) {
+    const words = nums.some(x => x.word), vals = nums.map(x => x.n);
+    // Counted from 0 when there's a 0, from 1 when the numbers reach the slide count; otherwise
+    // as the script reads the map (notes[i + 1] means from 1).
+    let base = 1;
+    if (!words && vals.includes(0)) base = 0;
+    else if (!words && Math.max(...vals) < ss.length) base = keyText && name && new RegExp('\\b' + name.replace(/[$]/g, '\\$') + '\\s*\\[\\s*[\\w$.]+\\s*\\+\\s*1\\s*\\]').test(keyText) ? 1 : 0;
+    if (Math.min(...vals) < base || Math.max(...vals) - base >= ss.length) return null;
+    const texts = ss.map(() => '');
+    keys.forEach((k, j) => { texts[vals[j] - base] = noteText(o[k]); });
+    return { kind: 'numbered', texts };
+  }
+  return null;
+}
+// The best notes a deck's scripts hold for its slides: from the running page where the name is
+// reachable (a computed list is right there), else from the script's text; JSON blocks too.
+function notesInScripts(doc, ss) {
+  const win = doc.defaultView;
+  let best = null;
+  const consider = (r, meta) => {
+    if (!r) return;
+    const filled = r.texts.filter(Boolean).length;
+    if (!filled) return;
+    const score = filled + (r.kind === 'list' || r.kind === 'map' ? 0.5 : 0);
+    if (!best || score >= best.score) best = Object.assign(r, meta, { score });
+  };
+  const live = name => {
+    if (!win || !/^[A-Za-z_$][\w$]*$/.test(name)) return undefined;
+    try { if (Object.prototype.hasOwnProperty.call(win, name)) return win[name]; } catch (e) {}
+    try { return win.Function('try{return typeof ' + name + '!=="undefined"?' + name + ':void 0}catch(e){}')(); } catch (e) { return undefined; }
+  };
+  const tried = new Set();
+  let scripts = [];
+  try { scripts = [...doc.querySelectorAll('script:not([src])')]; } catch (e) {}
+  for (const sc of scripts) {
+    const type = (sc.getAttribute('type') || '').toLowerCase().trim();
+    const text = sc.textContent || '';
+    if (/json/.test(type) && !/ld\+json/.test(type)) {
+      if (sc.id === 'speaker-notes') continue;
+      let v; try { v = JSON.parse(text); } catch (e) { continue; }
+      const name = (sc.id || '').replace(/-/g, '_');
+      consider(notesFromValue(name, v, ss, 0) || (v && typeof v === 'object' && !Array.isArray(v) ? notesFromValue('', v, ss, 0) : null), { from: 'json', name, id: sc.id || '' });
+      continue;
+    }
+    if (type && !/^(?:text\/javascript|application\/javascript|module|text\/babel|text\/jsx)$/.test(type)) continue;
+    keyText = text;
+    for (const c of notesCandidates(text)) {
+      let r = null;
+      if (!tried.has(c.name)) {
+        tried.add(c.name);
+        const lv = live(c.name);
+        if (lv !== undefined) { try { r = notesFromValue(c.name, lv, ss, 0); } catch (e) {} if (r) r.from = 'page'; }
+      }
+      if (!r) { r = notesFromValue(c.name, c.v, ss, 0); if (r) r.from = 'script'; }
+      consider(r, { name: c.name, from: r && r.from });
+    }
+  }
+  // A notes list the page sets on window some other way.
+  try {
+    for (const k of Object.keys(win || {})) {
+      if (tried.has(k) || !NOTES_NAME.test(k)) continue;
+      let r = null; try { r = notesFromValue(k, win[k], ss, 0); } catch (e) {}
+      consider(r, { name: k, from: 'page' });
+    }
+  } catch (e) {}
+  return best;
+}
+
+// The deck's own notes panel: an element outside the slides named for notes (#notes, #pv-notes,
+// .speaker-notes, .notes-panel…), which its script fills as each slide comes up.
+const PANEL_TOKEN = /^(?!(?:foot|end|side|sticky|post|margin)[-_]?notes?$)(?:[a-z]{1,4}[-_])?(?:speaker[-_]?|presenter[-_]?)?notes?(?:[-_](?:panel|box|pane|area|view|text|body|content|overlay|drawer))?$/i;
+function findNotesPanel(doc, st) {
+  if (!doc) return null;
+  if (doc.__dpNotesPanel !== undefined) return doc.__dpNotesPanel;
+  let found = null;
+  try {
+    const ss = slidesOf(st);
+    for (const el of doc.querySelectorAll('[id], [class]')) {
+      if (/^(?:BUTTON|A|SCRIPT|STYLE|TEMPLATE|INPUT|TEXTAREA|LABEL|SVG|svg|LINK|META)$/.test(el.tagName)) continue;
+      const toks = [el.id].concat(typeof el.className === 'string' ? el.className.split(/\s+/) : []).filter(Boolean);
+      if (!toks.some(t => PANEL_TOKEN.test(t))) continue;
+      if (el.closest('button,a,nav,[role=button],[role=link],[onclick]')) continue;
+      if (el === st || (st && el.contains(st))) continue;
+      if (ss.some(s => s.contains(el) || el.contains(s))) continue;
+      found = el; break;
+    }
+  } catch (e) {}
+  doc.__dpNotesPanel = found;
+  return found;
+}
+// Reads the deck's notes panel in the current and next views, for the slide each shows. A text
+// that comes up on two different slides is the deck's "no notes" line, not notes; so is a text with
+// no letters or digits. Text a view's panel still shows from the slide it was on before is passed
+// over until the deck changes it (looked at again for a few seconds).
+function scheduleHarvest(ms) {
+  if (!liveNotes) return;
+  clearTimeout(liveNotes.timer);
+  liveNotes.timer = setTimeout(harvestNotes, ms || 160);
+}
+function panelReading(fr) {
+  const doc = docOf(fr), st = doc && stageOf(doc), p = st && findNotesPanel(doc, st);
+  if (!p || typeof st.index !== 'number') return null;
+  // The panel's own heading, label or close button aren't notes.
+  const pc = p.cloneNode(true);
+  pc.querySelectorAll('h1,h2,h3,h4,h5,h6,header,button,[role=button],label,legend').forEach(x => x.remove());
+  return { d: st.index, t: noteText(pc.innerHTML).replace(/^(?:speaker |presenter )?notes?\s*:\s*/i, '') };
+}
+// One reading of slide d's notes, t. Returns the slides with any change made, or null.
+function takeReading(d, t, slides) {
+  const L = liveNotes;
+  if (!L || d < 0 || d >= S.slides.length) return slides;
+  L.tried.add(d);
+  if (!t) return slides;
+  const setNote = (x, v) => { slides = slides || S.slides.slice(); slides[x] = Object.assign({}, slides[x], { notes: v }); };
+  const seen = L.seen.get(t) || new Set();
+  seen.add(d); L.seen.set(t, seen);
+  if (seen.size > 1 || NO_NOTES.test(t) || !/[\p{L}\p{N}]/u.test(t)) {
+    for (const x of seen) if (L.from.has(x) && (slides || S.slides)[x].notes === t) { setNote(x, ''); L.from.delete(x); noteSrc[x] = ''; }
+    return slides;
+  }
+  const sl = (slides || S.slides)[d];
+  const typed = (edits[d] && edits[d].notes) || (orig[d] && 'notes' in orig[d]);
+  // Notes saved on the slide (data-speaker-notes, even empty) are the slide's, whatever the panel says.
+  if (!sl || typed || noteSrc[d] === 'attr' || (sl.notes && !L.from.has(d)) || sl.notes === t) return slides;
+  setNote(d, t); L.from.add(d); noteSrc[d] = 'live';
+  return slides;
+}
+function harvestNotes() {
+  const L = liveNotes;
+  if (!L || !S.loaded || S.mode !== 'stage' || L.reading) return;
+  let slides = null, waiting = false;
+  for (const [key, fr] of [['cur', E.cur], ['nxt', E.nxt]]) {
+    const r = panelReading(fr);
+    if (!r) continue;
+    const last = L.last.get(key), stale = !!r.t && !!last && r.t === last.t && (last.d !== r.d || last.stale);
+    L.last.set(key, { d: r.d, t: r.t, stale });
+    if (stale) { waiting = true; continue; }
+    slides = takeReading(r.d, r.t, slides);
+  }
+  if (slides) set({ slides });
+  if (waiting && L.retry < 12) { L.retry++; scheduleHarvest(300); } else if (!waiting) L.retry = 0;
+}
+// Before a deck that shows notes only in its own panel is saved in a new order, every slide's notes
+// are read: the next view steps through the slides not read yet, then goes back.
+function liveUnread() {
+  const L = liveNotes;
+  return L ? S.slides.map((sl, d) => d).filter(d => !L.tried.has(d) && !(S.slides[d] || {}).notes) : [];
+}
+async function readAllLive() {
+  const L = liveNotes, fr = E.nxt, x = stageOf(docOf(fr));
+  if (!L || !x || !x.goTo) return;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  L.reading = true;
+  let slides = null, prev = (panelReading(fr) || {}).t;
+  try {
+    for (const d of liveUnread()) {
+      x.goTo(d);
+      let r = null;
+      for (let k = 0; k < 4; k++) { await wait(k ? 250 : 200); r = panelReading(fr); if (r && r.d === d && r.t !== prev) break; }
+      // Text unchanged from the slide before: the deck has nothing for this slide.
+      const t = r && r.d === d && r.t !== prev ? r.t : '';
+      slides = takeReading(d, t, slides);
+      if (r) prev = r.t;
+    }
+  } finally {
+    L.reading = false;
+    const k = nextVisible(S.order, S.hidden, S.i);
+    x.goTo(S.order[k >= 0 ? k : S.i]);
+    L.last.delete('nxt');
+  }
+  if (slides) { S.slides = slides; set({ slides }); }
 }
 
 function startStage(t, st) {
@@ -1033,6 +1551,7 @@ function startStage(t, st) {
   E.app.style.setProperty('--deck-ar', (dw / dh).toFixed(4));
   setThumbVars();
   const notes = notesFor(doc, ss, st);
+  if (!scriptNotes && notes.some((x, k) => !x && !noteSrc[k])) laterScriptNotes(t);
   const slides = ss.map((s, k) => {
     const named = slideLabel(s, !!ad);
     return { label: named || 'Slide ' + (k + 1), auto: !named, notes: notes[k], skip: s.hasAttribute('data-deck-skip') };
@@ -2461,11 +2980,25 @@ function buildSaved() {
       // <aside class="notes">), they get the new text too, so its own speaker view agrees.
       // Only when the text really changed, so the deck's own markup in them (links, lists) stays
       // when the panel merely normalised spaces.
+      const same = x => String(x || '').replace(/\s+/g, ' ').trim();
       if (doc.adapter) {
-        const same = x => String(x || '').replace(/\s+/g, ' ').trim();
         if (sec.hasAttribute('data-notes') && same(sec.getAttribute('data-notes')) !== same(e.h)) sec.setAttribute('data-notes', e.h);
-        const own = sec.querySelectorAll(':scope > aside.notes, :scope > .notes');
+        const own = sec.querySelectorAll(':scope > aside.notes, :scope > .notes:not(template)');
         if (own.length === 1 && same(own[0].textContent) !== same(e.h)) setNotesText(own[0], e.h);
+      }
+      // Notes the deck keeps on the slide in another form get the new text too.
+      const from = noteHome[+d] || '';
+      if (from.startsWith('attr:') && from !== 'attr:data-notes') {
+        const an = from.slice(5); if (sec.hasAttribute(an) && same(sec.getAttribute(an)) !== same(e.h)) sec.setAttribute(an, e.h);
+      } else if (from === 'aside') {
+        const as = [...sec.children].filter(c => c.tagName === 'ASIDE' && !c.matches('aside.notes'));
+        // Kept as plain text when it was plain text: the deck shows it as text.
+        if (as.length === 1 && same(noteText(as[0].innerHTML)) !== same(e.h)) { if (as[0].children.length) setNotesText(as[0], e.h); else as[0].textContent = e.h; }
+      } else if (from === 'el') {
+        let el = null; try { el = sec.querySelector(NOTE_ELS); } catch (err) {}
+        if (el && el.tagName === 'SCRIPT') { if (same(el.textContent) !== same(e.h)) el.textContent = e.h.replace(/<\/(script)/gi, '<\\/$1'); }
+        else if (el && el.tagName === 'TEMPLATE') { if (same(noteText(el.innerHTML)) !== same(e.h)) el.innerHTML = notesHtml(e.h); }
+        else if (el && same(noteText(el.innerHTML)) !== same(e.h)) setNotesText(el, e.h);
       }
       applied++; continue;
     }
@@ -2484,6 +3017,7 @@ function buildSaved() {
       tag.textContent = JSON.stringify(arr2).replace(/<\//g, '<\\/');
     }
   }
+  scriptNotesSaved(doc);
   if (doc.adapter && doc.adapter.kind === 'marp') marpSaved(doc.doc, doc.slides);
   if (doc.adapter) moveOpeningMark(doc.slides, doc.adapter);
   if (doc.adapter && doc.adapter.kind === 'reveal' && doc.container) revealSaved(doc.container, doc.slides);
@@ -2493,6 +3027,50 @@ function buildSaved() {
   }
   const doctype = /^\s*<!doctype/i.test(p.inner) ? '<!DOCTYPE html>\n' : '';
   return { out: p.wrap(doctype + doc.doc.documentElement.outerHTML), applied, missed, missedKeys, kind: p.kind };
+}
+// Notes the deck keeps in its script by position follow their slides. A list written out in the
+// script is put in the new running order, edited notes in place, each entry kept as written. Where
+// that can't be done (records, a list the script computes, a panel it fills) and the order changed,
+// each slide gets its notes as data-speaker-notes, which Deck Presenter reads first.
+function scriptNotesSaved(doc) {
+  const moved = S.order.some((v, k) => v !== k);
+  const typed = Object.keys(edits).filter(d => edits[d].notes).map(Number);
+  const meta = scriptNotes;
+  const positional = meta && (meta.kind === 'list' || meta.kind === 'records' || meta.kind === 'numbered');
+  let rewritten = false;
+  if (meta && meta.kind === 'list' && meta.from !== 'json' && (moved || typed.length)) {
+    for (const sc of doc.doc.querySelectorAll('script:not([src])')) {
+      const text = sc.textContent || '';
+      if (text.indexOf(meta.name) < 0) continue;
+      const c = notesCandidates(text).find(x => x.name === meta.name && Array.isArray(x.v) && x.v.length === doc.slides.length &&
+        x.items.length === x.v.length && x.items.every(Boolean));
+      if (!c) continue;
+      const asHtml = c.v.some(x => typeof x === 'string' && HTMLISH.test(x));
+      const enc = t => JSON.stringify(asHtml ? notesHtml(t) : t).replace(/<\//g, '<\\/').replace(/<!--/g, '<\\u0021--').replace(/[\u2028\u2029]/g, c => c === '\u2028' ? '\\u2028' : '\\u2029');
+      const parts = c.items.map(([a, b]) => text.slice(a, b));
+      const next = S.order.map(d => edits[d] && edits[d].notes ? enc(edits[d].notes.h) : parts[d]);
+      let out = text.slice(0, c.items[0][0]);
+      next.forEach((x, k) => { out += x; if (k < next.length - 1) out += text.slice(c.items[k][1], c.items[k + 1][0]); });
+      out += text.slice(c.items[c.items.length - 1][1]);
+      sc.textContent = out;
+      rewritten = true;
+      break;
+    }
+  }
+  if (rewritten || !moved) return;
+  // The order changed and the deck's own notes can't follow: they go on the slides. With notes
+  // kept by position, a slide without notes is marked as having none, or it would take the notes
+  // now at its old place.
+  doc.slides.forEach((s, d) => {
+    const from = noteSrc[d], t = (S.slides[d] || {}).notes || '';
+    if (s.hasAttribute('data-speaker-notes')) return;
+    if ((positional && (from === 'script' || !from)) || (from === 'live' && t) || (liveNotes && liveNotes.from.size && !from)) s.setAttribute('data-speaker-notes', t);
+  });
+}
+// Notes text as HTML for a deck that keeps notes as HTML: paragraphs and line breaks.
+function notesHtml(t) {
+  const esc = x => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return String(t || '').split(/\n{2,}/).filter(x => x.trim()).map(x => '<p>' + esc(x).replace(/\n/g, '<br>') + '</p>').join('');
 }
 // Notes text (typed in the notes panel) as a deck's own notes element: paragraphs and line breaks.
 function setNotesText(el, t) {
@@ -2591,9 +3169,14 @@ function hasChanges() {
 // mode 'save' writes into the deck's own file (the Mac app keeps a backup of the old one);
 // 'copy' writes a new file next to it.
 let lastSave = null;
-function saveDeck(mode) {
+function saveDeck(mode, liveRead) {
   if (!S.loaded || S.mode !== 'stage') return;
   if (S.editing) commitAll();
+  if (!liveRead && liveNotes && !liveNotes.reading && S.order.some((v, k) => v !== k) && liveUnread().length) {
+    toast('Reading the deck’s speaker notes before saving…', { kind: 'info', ms: 2500 });
+    readAllLive().then(() => saveDeck(mode, true), () => saveDeck(mode, true));
+    return;
+  }
   // A habitual ⌘S with nothing changed does nothing: no rewrite, no backup, no reload mid-talk.
   if (mode === 'save' && !hasChanges()) { toast('No changes to save', { kind: 'ok', ms: 2000 }); return; }
   const r = S.canSave && buildSaved();
@@ -3266,6 +3849,8 @@ function hiddenDiff(h) {
 /* ── Rendering ──────────────────────────────────────────────────────────────────────────── */
 let lastNotesFor = -1, timeSaid = '';
 function render() {
+  // A deck that shows notes only in its own panel: read it once the views have moved.
+  if (liveNotes) scheduleHarvest();
   const s = S, o = s.order, h = s.hidden, total = o.length, here = o[s.i], cur = s.slides[here] || {};
   const mirror = s.mode === 'mirror', stage = s.loaded && !mirror;
   const reordered = o.some((v, k) => v !== k), edited = s.edited > 0;
@@ -3680,6 +4265,11 @@ window.Presenter = {
   },
   // For the self-test: moves the slide at one place in the running order to another, as a drag does.
   debugMove(from, to) { move(+from, +to); return S.order.slice(); },
+  // Where each slide's notes came from, and the notes, for the self-test.
+  debugNotes() {
+    return { src: noteSrc.slice(), script: scriptNotes ? { name: scriptNotes.name, kind: scriptNotes.kind, field: scriptNotes.field || '', from: scriptNotes.from || '', path: scriptNotes.path || [] } : null,
+      live: !!liveNotes, notes: S.slides.map(x => x.notes || '') };
+  },
   // A snapshot of what every view shows, for the app's self-test.
   debugState() {
     const cd = docOf(E.cur), nd = docOf(E.nxt), ad = audDoc();

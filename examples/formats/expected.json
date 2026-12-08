@@ -7,7 +7,7 @@
     "slideSelector": "#stage > section",
     "headings": ["Tidewater Field Guide", "Three Things We Measured", "A Live Figure", "Video Walkthrough", "What Happens Next"],
     "notes": ["", "", "", "", ""],
-    "notesReadable": false,
+    "notesReadable": true,
     "initialHash": "",
     "hash": ["#1", "#2", "#3", "#4", "#5"],
     "deckChrome": ["#pv-bar", "#pv-count", "#pv-hint", "#pv-notes", "#pv-list"]
@@ -19,13 +19,7 @@
     "slideSelector": ".reveal .slides section",
     "leafOnly": true,
     "headings": ["Northwind Quarterly", "Pipeline Health", "Pipeline Detail", "Customer Voices", "Thank You"],
-    "notes": [
-      "Open with the headline: revenue grew for the fourth quarter in a row.",
-      "Point at the third bar: that is the new northern region.",
-      "Only go into detail here if someone asks about churn.",
-      "Read the quote slowly, then pause before the video.",
-      ""
-    ],
+    "notes": ["Open with the headline: revenue grew for the fourth quarter in a row.", "Point at the third bar: that is the new northern region.", "Only go into detail here if someone asks about churn.", "Read the quote slowly, then pause before the video.", ""],
     "notesReadable": true,
     "initialHash": "",
     "hash": ["", "#/1", "#/1/1", "#/2", "#/3"],
@@ -83,5 +77,109 @@
   "not-a-deck.html": {
     "presenter": "fallback",
     "headings": ["How the Community Garden Works"]
+  },
+  "notes-closure-list.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": "#stage > section",
+    "headings": ["Harbour Light Survey", "What We Counted", "Where It Goes Next", "Thank You"],
+    "notes": ["Open with the harbour at dawn.\n\nPause after the first line.", "Three counts: boats, birds, buoys.", "", "Thank the crew by name."],
+    "notesReadable": true,
+    "notesFrom": "a list in the script's closure (HTML strings)",
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4"],
+    "deckChrome": ["#notes"]
+  },
+  "notes-global-const.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": "#stage > section",
+    "headings": ["Harbour Light Survey", "What We Counted", "Where It Goes Next", "Thank You"],
+    "notes": ["Welcome everyone.", "Point at the chart.\nThen read the total.", "Ask for questions.", ""],
+    "notesReadable": true,
+    "notesFrom": "a page-level const list",
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4"],
+    "deckChrome": ["#notes"]
+  },
+  "notes-records.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": "#stage > section",
+    "headings": ["Harbour Light Survey", "What We Counted", "Where It Goes Next", "Thank You"],
+    "notes": ["Records one.", "First part.\n\nSecond part.", "", "Records four."],
+    "notesReadable": true,
+    "notesFrom": "slide records in window.DECK.slides",
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4"],
+    "deckChrome": ["#notes"]
+  },
+  "notes-map.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": "#stage > section",
+    "headings": ["Harbour Light Survey", "What We Counted", "Where It Goes Next", "Thank You"],
+    "notes": ["Map one.", "Map two, joined.", "", "Map four, a template."],
+    "notesReadable": true,
+    "notesFrom": "a map keyed by section id",
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4"],
+    "deckChrome": ["#notes"]
+  },
+  "notes-json.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": "#stage > section",
+    "headings": ["Harbour Light Survey", "What We Counted", "Where It Goes Next", "Thank You"],
+    "notes": ["Json one.", "Json two & more.", "", "Json four."],
+    "notesReadable": true,
+    "notesFrom": "a JSON block's slide records",
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4"],
+    "deckChrome": ["#notes"]
+  },
+  "notes-aside.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": "#stage > section",
+    "headings": ["Harbour Light Survey", "What We Counted", "Where It Goes Next", "Thank You"],
+    "notes": ["Aside notes for slide 1.", "Aside notes for slide 2.", "", "Aside notes for slide 4."],
+    "notesReadable": true,
+    "notesFrom": "a hidden <aside> in each slide",
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4"],
+    "deckChrome": ["#notes"]
+  },
+  "notes-template.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": "#stage > section",
+    "headings": ["Harbour Light Survey", "What We Counted", "Where It Goes Next", "Thank You"],
+    "notes": ["Template one.\n\n• Point A\n• Point B", "Attribute two.", "Script-held notes three.", "Attribute four."],
+    "notesReadable": true,
+    "notesFrom": "<template class=notes>, data-note, <script type=text/notes>, data-presenter-notes",
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4"],
+    "deckChrome": ["#notes"]
+  },
+  "notes-live.html": {
+    "presenter": "full",
+    "slides": 4,
+    "slideSize": [1280, 720],
+    "slideSelector": "#stage > section",
+    "headings": ["Harbour Light Survey", "What We Counted", "Where It Goes Next", "Thank You"],
+    "notes": ["Live one.", "Live two.", "", "Live four."],
+    "notesReadable": true,
+    "notesFrom": "only the deck's #notes panel; read as views reach each slide",
+    "initialHash": "",
+    "hash": ["#1", "#2", "#3", "#4"],
+    "deckChrome": ["#notes"]
   }
 }

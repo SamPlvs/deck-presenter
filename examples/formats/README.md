@@ -18,7 +18,7 @@ notes of each slide in file order, and the deck's own URL hash on each slide.
 
 | File | Slides | How a slide is shown | URL | Notes |
 | --- | --- | --- | --- | --- |
-| `stage-on.html` | 5, 1920×1080 | `#stage > section`, class `on`; others `display:none !important` | `#N` from 1, written after the first move | closure array, unreadable |
+| `stage-on.html` | 5, 1920×1080 | `#stage > section`, class `on`; others `display:none !important` | `#N` from 1, written after the first move | closure array, all empty |
 | `reveal-mini.html` | 5 (4 across, one vertical stack of 2), 1280×720 | reveal.js classes `present` / `past` / `future`, `hidden` attribute, inline `display` | `#/h` or `#/h/v` from 0; none on the first slide | `aside.notes` and `data-notes` |
 | `active-class.html` | 4, 1280×720 | `.deck > .slide`, class `active`; others `opacity:0; visibility:hidden` | never changes | `aside.notes` |
 | `display-toggle.html` | 4, fill the window | inline `style.display` only, no classes | never changes | none |
@@ -42,8 +42,9 @@ Presenter used to open in mirror mode only. A 1920×1080 `#stage` is centred and
 - Its own chrome sits outside `#stage`: `#pv-bar`, `#pv-count` (shown while the mouse moves),
   `#pv-hint` (shown for five seconds after load), `#pv-notes`, `#pv-list`.
 - Speaker notes, slide titles for the list and the embedded figures live in closure arrays
-  indexed by file position. Notes are empty, as in the real exports: nothing outside the script
-  can read them. A saved copy in a new order keeps those arrays in the old order.
+  indexed by file position. Notes are all empty here; `notes-closure-list.html` has a filled
+  list, which the presenter reads from the script's text. A saved copy in a new order keeps
+  the titles in the old order.
 - Traps: `.tile.on` inside a slide uses the same class name; `.xe` iframes come and go.
 
 The real exports also have a cover slide with no heading element (its title is styled text);
@@ -106,6 +107,26 @@ order shows the old numbers.
 An article page that must stay in the fallback view. It has things a slide detector could take
 for slides: several `<section>`s with headings, a grid of sibling cards, a nav link with class
 `active`, in-page `#` links, a closed `<details>`, and a small script.
+
+## Speaker notes fixtures
+
+`notes-*.html` are four-slide decks (`#stage > section`, class `on`, `#N` in the address), one
+per place a deck keeps its speaker notes. `expected.json` lists each one's notes as the
+presenter should show them (`notesFrom` says where they are):
+
+| File | Notes kept in |
+| --- | --- |
+| `notes-closure-list.html` | `NOTES`, a list of HTML strings inside the script's function, shown in the deck's `#notes` panel |
+| `notes-global-const.html` | `const speakerNotes`, a page-level list of plain strings |
+| `notes-records.html` | `window.DECK.slides`, records with a `notes` field (a string or a list of paragraphs) |
+| `notes-map.html` | `notes`, a map keyed by section id, with a comment, `+` joins, a template string and a trailing comma |
+| `notes-json.html` | a `<script type="application/json">` block's slide records (`speakerNotes`) |
+| `notes-aside.html` | an `<aside>` in each slide, hidden by the deck's CSS |
+| `notes-template.html` | `<template class="notes">`, `data-note`, `<script type="text/notes">`, `data-presenter-notes` |
+| `notes-live.html` | nowhere readable: the script builds each note in a closure and shows it in `#notes`, with a "No notes" line for the third slide |
+
+Most have a slide without notes, to check that it stays empty.
+`Presenter.debugNotes()` reports each slide's notes and where they came from.
 
 ## Checking
 
