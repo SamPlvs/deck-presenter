@@ -61,8 +61,8 @@ Until you save, changes are kept by the app for that deck, and the file is untou
 ## Install
 
 Download *Deck Presenter.dmg*, open it and drag the app to Applications. A build that is not
-notarized by Apple needs one extra step the first time: right-click the app, choose **Open**,
-then **Open** again.
+notarized by Apple needs one extra step the first time on another Mac: open the app, dismiss
+the warning, then go to **System Settings ▸ Privacy & Security** and click **Open Anyway**.
 
 Or build it yourself (needs the Xcode command line tools, macOS 13 or later):
 
