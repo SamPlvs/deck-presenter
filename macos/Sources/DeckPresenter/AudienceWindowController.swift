@@ -12,12 +12,16 @@ final class AudienceWindowController: NSWindowController, NSWindowDelegate, WKUI
     /// True while the window covers a whole display without a frame.
     private(set) var covering = false
     private var windowedFrame: NSRect?
+    /// The display the window covers, by ID: NSScreen objects are replaced when displays change.
+    private var coveredID: CGDirectDisplayID?
     private var closing = false
     private var screenObserver: NSObjectProtocol?
 
     init(configuration: WKWebViewConfiguration, near presenterScreen: NSScreen?, windowed: Bool) {
         webView = WKWebView(frame: .zero, configuration: configuration)
+        #if DEBUG
         if #available(macOS 13.3, *) { webView.isInspectable = true }
+        #endif
         webView.allowsMagnification = false
         webView.setValue(false, forKey: "drawsBackground")
 
@@ -74,6 +78,7 @@ final class AudienceWindowController: NSWindowController, NSWindowDelegate, WKUI
         guard let window else { return }
         if !covering { windowedFrame = window.frame }
         covering = true
+        coveredID = Self.displayID(screen)
         window.styleMask = [.borderless]
         window.contentAspectRatio = .zero
         window.resizeIncrements = NSSize(width: 1, height: 1)
@@ -86,6 +91,7 @@ final class AudienceWindowController: NSWindowController, NSWindowDelegate, WKUI
     private func leaveCover() {
         guard let window, covering else { return }
         covering = false
+        coveredID = nil
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.level = .normal
         window.collectionBehavior = [.fullScreenPrimary]
@@ -140,17 +146,36 @@ final class AudienceWindowController: NSWindowController, NSWindowDelegate, WKUI
         presenter.makeKeyAndOrderFront(nil)
     }
 
+    private static func displayID(_ screen: NSScreen?) -> CGDirectDisplayID? {
+        screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
     private func screensChanged() {
-        guard let window else { return }
+        // Let AppKit finish moving windows off a display that went away before looking.
+        DispatchQueue.main.async { [weak self] in self?.placeAfterScreenChange() }
+    }
+
+    private func placeAfterScreenChange() {
+        guard let window, !closing else { return }
+        let presenter = NSApp.windows.first { $0.windowController is PresenterWindowController }
+        let home = presenter?.screen ?? NSScreen.main
         if covering {
-            // The display went away: come back as a window on the presenter's display.
-            if let s = window.screen, NSScreen.screens.contains(s) { window.setFrame(s.frame, display: true) }
-            else { windowedFrame = nil; place(windowedOn: NSScreen.main); window.makeKeyAndOrderFront(nil) }
+            // The covered display went away, or now mirrors the presenter's: come back as a
+            // window on the presenter's display, rather than covering the presenter and the menu bar.
+            let target = NSScreen.screens.first { Self.displayID($0) == coveredID }
+            if let target, NSScreen.screens.count > 1, Self.displayID(target) != Self.displayID(home) {
+                window.setFrame(target.frame, display: true)
+            } else {
+                leaveCover()
+                windowedFrame = nil
+                place(windowedOn: home)
+                window.orderFront(nil)
+                presenter?.makeKeyAndOrderFront(nil)
+            }
         } else if !window.styleMask.contains(.fullScreen) {
             // A display was connected while presenting: put the audience on it.
-            let presenter = NSApp.windows.first { $0.windowController is PresenterWindowController }
-            if let other = NSScreen.screens.first(where: { $0 != presenter?.screen }), NSScreen.screens.count > 1,
-               window.screen == presenter?.screen {
+            if let other = NSScreen.screens.first(where: { Self.displayID($0) != Self.displayID(home) }), NSScreen.screens.count > 1,
+               Self.displayID(window.screen) == Self.displayID(home) {
                 cover(other)
                 window.orderFrontRegardless()
             }

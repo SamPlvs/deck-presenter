@@ -38,6 +38,16 @@ enum DeckLibrary {
 
     // MARK: Opening
 
+    /// Whether a dropped file is something `resolve` can open: an HTML file, a zip or a folder.
+    /// Checked while dragging, so a PDF or an image is refused before it is dropped.
+    static func canOpen(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let ext = url.pathExtension.lowercased()
+        if htmlExtensions.contains(ext) || ext == "zip" { return true }
+        let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return v?.isDirectory == true && v?.isPackage != true
+    }
+
     static func resolve(_ url: URL) -> OpenTarget {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
@@ -135,24 +145,58 @@ enum DeckLibrary {
     // MARK: Saving
 
     /// Copies the file into Backups before it is overwritten, keeping the last few per deck.
+    /// Names carry the deck's name (its folder's, for an index.html) and a short hash of its path,
+    /// so two decks with the same file name never share, or prune, each other's backups.
     @discardableResult
     static func backup(_ file: URL) throws -> URL {
         let fm = FileManager.default
-        let dir = support(.applicationSupportDirectory, "Backups")
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let stem = file.deletingPathExtension().lastPathComponent
-        let dest = dir.appendingPathComponent("\(stem) \(f.string(from: Date())).\(file.pathExtension)")
+        let dir = backupsFolder
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        var name = file.deletingPathExtension().lastPathComponent
+        if name.lowercased() == "index" { name = file.deletingLastPathComponent().lastPathComponent }
+        name = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let prefix = "\(name) – \(hash(DeckServer.canonical(file).path).prefix(8)) "
+        let dest = dir.appendingPathComponent("\(prefix)\(f.string(from: Date())).\(file.pathExtension)")
         try? fm.removeItem(at: dest)
         try fm.copyItem(at: file, to: dest)
-        if let all = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
-            let mine = all.filter { $0.lastPathComponent.hasPrefix(stem + " ") }
-                .sorted { ($0.modDate ?? .distantPast) > ($1.modDate ?? .distantPast) }
+        if let all = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            // The timestamp sorts by name; a copy keeps the original's modification date, so that can't be used.
+            let mine = all.filter { $0.lastPathComponent.hasPrefix(prefix) }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
             mine.dropFirst(10).forEach { try? fm.removeItem(at: $0) }
         }
         return dest
     }
 
-    static var backupsFolder: URL { support(.applicationSupportDirectory, "Backups") }
+    /// Set by the self-test, so test saves never touch the user's Backups folder.
+    static var backupsOverride: URL?
+
+    static var backupsFolder: URL {
+        if let o = backupsOverride {
+            try? FileManager.default.createDirectory(at: o, withIntermediateDirectories: true)
+            return o
+        }
+        return support(.applicationSupportDirectory, "Backups")
+    }
+
+    /// Writes a deck over itself. The new file replaces the old one in a single step that keeps
+    /// its permissions, creation date and Finder tags; if that is not possible, an atomic write.
+    static func writeInPlace(_ data: Data, to file: URL) throws {
+        let fm = FileManager.default
+        var scratch: URL?
+        defer { scratch.map { try? fm.removeItem(at: $0) } }
+        do {
+            let dir = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
+            scratch = dir
+            let tmp = dir.appendingPathComponent(file.lastPathComponent)
+            try data.write(to: tmp)
+            _ = try fm.replaceItemAt(file, withItemAt: tmp)
+        } catch {
+            try data.write(to: file, options: .atomic)
+        }
+    }
 
     // MARK: Helpers
 
@@ -200,7 +244,10 @@ enum Recents {
         save(Array(items.prefix(limit)))
     }
 
-    static func remove(_ path: String) { save(load().filter { $0.path != path }) }
+    static func remove(_ path: String) {
+        guard !frozen else { return }
+        save(load().filter { $0.path != path })
+    }
 
     static func clear() { save([]) }
 

@@ -4,124 +4,262 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Deck Presenter</title>
+<link rel="icon" href="icon.png">
+<script>
+// Browser build: apply the saved appearance before first paint. The Mac app sets it from the window.
+try { if (!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.presenter)) {
+  var t = localStorage.getItem('deck-presenter:theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } } catch (e) {}
+</script>
 <link rel="stylesheet" href="presenter.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-chev-l" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></symbol>
+    <symbol id="i-chev-r" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+    <symbol id="i-chev-d" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></symbol>
+    <symbol id="i-replay" viewBox="0 0 16 16"><path d="M3.3 6.3A5 5 0 1 1 3 9.2"/><path d="M3 3.2v3.2h3.2"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 16 16"><path d="M3.2 8a4.8 4.8 0 1 0 1.4-3.4"/><path d="M4.4 2.2v2.6H7"/></symbol>
+    <symbol id="i-pointer" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="5.5"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M10.7 2.8l2.5 2.5-7.6 7.6-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.3v9.4l7.4-4.7z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 16 16"><rect x="4.2" y="3.2" width="2.6" height="9.6" rx=".8" fill="currentColor" stroke="none"/><rect x="9.2" y="3.2" width="2.6" height="9.6" rx=".8" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 16 16"><circle cx="8" cy="9" r="5"/><path d="M8 9V6.6M6.4 2.2h3.2"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 16 16"><path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><circle cx="8" cy="8" r="1.8"/></symbol>
+    <symbol id="i-eye-slash" viewBox="0 0 16 16"><path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><circle cx="8" cy="8" r="1.8"/><path d="M3 13 13 3"/></symbol>
+    <symbol id="i-arrow-l" viewBox="0 0 16 16"><path d="M13 8H3.5M7 4.5 3.5 8 7 11.5"/></symbol>
+    <symbol id="i-arrow-r" viewBox="0 0 16 16"><path d="M3 8h9.5M9 4.5l3.5 3.5L9 11.5"/></symbol>
+    <symbol id="i-display" viewBox="0 0 16 16"><rect x="1.8" y="3" width="12.4" height="8" rx="1.2"/><path d="M6 13.5h4"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 16 16"><rect x="3" y="5.5" width="10" height="7.5" rx="1.2"/><path d="M5 3.2h6"/></symbol>
+    <symbol id="i-xmark" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/></symbol>
+    <symbol id="i-play-rect" viewBox="0 0 16 16"><rect x="1.8" y="3" width="12.4" height="10" rx="1.6"/><path d="M6.6 5.9v4.2L10.2 8z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.6.5-1 1-1h3.4l1.5 1.6h5.5c.6 0 1 .4 1 1v6.4c0 .6-.4 1-1 1H2.8c-.5 0-1-.4-1-1z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13 9.6A5.5 5.5 0 1 1 6.4 3a4.4 4.4 0 0 0 6.6 6.6z"/></symbol>
+    <symbol id="i-half" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 2.2a5.8 5.8 0 0 1 0 11.6z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 16 16"><path d="M3.5 14V2.5M3.5 3h8l-1.8 3 1.8 3h-8"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M5.3 8.3l1.9 1.9 3.6-4"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.8v3.8"/><circle cx="8" cy="11.1" r=".9" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.3v3.9"/><circle cx="8" cy="4.9" r=".9" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="6" cy="4" r="1.15"/><circle cx="10" cy="4" r="1.15"/><circle cx="6" cy="8" r="1.15"/><circle cx="10" cy="8" r="1.15"/><circle cx="6" cy="12" r="1.15"/><circle cx="10" cy="12" r="1.15"/></g></symbol>
+  </defs>
+</svg>
 <div id="app" class="app">
 
   <header class="bar">
-    <span class="brand">Presenter</span>
-    <span id="deckName" class="deck-name">No deck loaded</span>
-    <button id="btnSwitch" class="btn" title="Choose another deck from this folder" hidden>Switch deck</button>
-    <button id="btnOpen" class="btn">Open deck</button>
+    <div class="brand"><img src="icon.png" alt="" width="20" height="20" draggable="false"><span id="deckName" class="deck-name">No deck loaded</span></div>
+    <button id="btnOpen" class="btn btn-ghost" title="Open a deck">Open</button>
+    <button id="btnSwitch" class="btn btn-ghost" title="Choose another deck from this folder (⇧⌘O)" hidden><svg class="ico"><use href="#i-stack"/></svg><span class="lbl">Decks</span></button>
+    <span id="pos" class="pos grp" aria-live="off"><span id="posMain">–</span><span id="posOf" class="pos-of"></span></span>
     <div class="grow"></div>
-    <span id="blackPill" class="pill pill-white" hidden>Audience screen is black · press B</span>
-    <span id="clock" class="mono dim clock"></span>
-    <div class="timer">
-      <span id="timer" class="mono timer-val">00:00</span>
-      <span id="remain" class="mono remain" hidden></span>
-      <button id="btnTimer" class="btn btn-2">Start</button>
-      <button id="btnTimerReset" class="btn btn-ghost">Reset</button>
-      <button id="btnTarget" class="btn btn-ghost" title="Set the length of the talk to count down">Length</button>
-      <div id="targetMenu" class="menu" hidden></div>
+    <span id="clock" class="clock"></span>
+    <div id="timerBox" class="timer" role="group" aria-label="Talk timer">
+      <span id="timer" class="timer-val" role="timer" aria-live="off">00:00</span>
+      <span id="timerSub" class="timer-sub" hidden></span>
+      <span id="remain" class="remain" hidden></span>
+      <button id="btnTimer" class="btn btn-ghost btn-icon" title="Start the timer (⌥⌘T)" aria-label="Start timer"><svg class="ico"><use href="#i-play"/></svg></button>
+      <button id="btnTimerReset" class="btn btn-ghost btn-icon" title="Reset the timer" aria-label="Reset timer" hidden><svg class="ico"><use href="#i-reset"/></svg></button>
+      <button id="btnTarget" class="btn btn-ghost" title="Set the length of the talk to count down" aria-haspopup="menu" aria-expanded="false"><svg class="ico"><use href="#i-timer"/></svg><span id="targetLabel" class="lbl">Length</span></button>
+      <i id="timerBar" class="timer-bar" hidden><b></b></i>
+      <div id="targetMenu" class="menu" role="menu" aria-label="Talk length" hidden></div>
     </div>
-    <span id="pos" class="pos">–</span>
     <div class="aud">
-      <button id="btnAudience" class="btn btn-primary">Open audience window</button>
-      <button id="btnAudienceClose" class="btn btn-ghost" title="Close the audience window" hidden>Close</button>
+      <button id="btnAudience" class="btn btn-primary"><svg class="ico"><use href="#i-display"/></svg><span class="live-dot"></span><span id="audLabel">Open audience window</span></button>
+      <button id="btnAudienceClose" class="btn btn-ghost btn-icon" title="Close audience window" aria-label="Close audience window" hidden><svg class="ico"><use href="#i-xmark"/></svg></button>
     </div>
+    <button id="btnTheme" class="btn btn-ghost btn-icon" title="Appearance: System" aria-label="Appearance: System"><svg class="ico"><use id="themeIco" href="#i-half"/></svg></button>
   </header>
 
   <main id="main" class="main">
-    <section class="cur-col">
+    <section class="cur-col" aria-label="Current slide">
       <div class="label-row">
-        <span class="eyebrow">CURRENT</span>
+        <span class="eyebrow">Current</span>
         <span id="curLabel" class="cur-label"></span>
       </div>
       <div class="stage-wrap">
         <div id="curBox" class="stage">
           <iframe id="cur" title="Current slide" allow="autoplay; fullscreen"></iframe>
+          <div id="blackVeil" class="black-veil" hidden><span>Audience screen is black · press B</span></div>
         </div>
       </div>
-      <div class="row">
-        <button id="btnPrev" class="btn btn-lg">Previous</button>
-        <button id="btnNext" class="btn btn-lg">Next</button>
-        <button id="btnReplay" class="btn btn-lg btn-ghost stage-only">Replay animation</button>
-        <button id="btnPointer" class="btn btn-lg btn-ghost stage-only" title="Show a pointer dot on the audience screen where you point on the current slide (L)">Pointer</button>
+      <div class="controls">
+        <div class="seg seg-lg" role="group" aria-label="Step through slides">
+          <button id="btnPrev" class="btn btn-lg" title="Previous slide (←)"><svg class="ico"><use href="#i-chev-l"/></svg>Previous</button>
+          <button id="btnNext" class="btn btn-lg" title="Next slide (→ or Space)">Next<svg class="ico"><use href="#i-chev-r"/></svg></button>
+        </div>
+        <button id="btnReplay" class="btn btn-lg btn-ghost stage-only" title="Play this slide’s entrance animation again"><svg class="ico"><use href="#i-replay"/></svg><span class="lbl">Replay</span></button>
+        <button id="btnPointer" class="btn btn-lg btn-ghost stage-only" aria-pressed="false" title="Show a pointer dot on the audience screen where you point on the current slide (L)"><svg class="ico"><use href="#i-pointer"/></svg><span class="lbl">Pointer</span></button>
         <div class="grow"></div>
-        <span id="editHint" class="hint ellipsis" hidden>Click any text on the slide to change it · Enter or Esc when done</span>
-        <button id="btnEdit" class="btn btn-lg stage-only" title="Change the wording on this slide">Edit text</button>
+        <span id="editHint" class="hint ellipsis" hidden></span>
+        <button id="btnEdit" class="btn btn-lg stage-only" aria-pressed="false" title="Edit text (⌘E)"><svg class="ico"><use href="#i-pencil"/></svg><span id="editLabel">Edit text</span></button>
       </div>
     </section>
 
-    <div id="colHandle" class="handle-col" title="Drag to make the notes wider or narrower"><i></i></div>
+    <div id="colHandle" class="handle-col" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize notes column"
+      aria-valuemin="20" aria-valuemax="65" aria-valuenow="37" title="Drag to resize · double-click to reset"><i></i></div>
 
-    <section id="side" class="side-col">
-      <div id="nextHead" class="label-row label-row-center stage-only">
-        <span class="eyebrow">NEXT</span>
-        <button id="btnNextToggle" class="btn-mini" title="Show or hide the next-slide preview">Hide</button>
+    <section id="side" class="side-col" aria-label="Next slide and notes">
+      <div id="nextHead" class="label-row stage-only">
+        <span class="eyebrow">Next</span>
+        <button id="btnNextToggle" class="btn btn-ghost btn-sm" aria-controls="nextBox" aria-expanded="true" title="Show or hide the next-slide preview (⌥⌘N)">Hide</button>
       </div>
       <div id="nextBox" class="stage next-stage stage-only">
         <iframe id="nxt" title="Next slide" tabindex="-1"></iframe>
-        <div id="endCard" class="end-card" hidden>End of deck</div>
+        <div id="endCard" class="end-card" hidden><svg class="ico"><use href="#i-flag"/></svg><span>End of deck</span></div>
       </div>
-      <div id="rowHandle" class="handle-row stage-only" title="Drag to resize the next slide and the notes"><i></i></div>
-      <div class="label-row label-row-center">
-        <span class="eyebrow">NOTES</span>
-        <div class="row-tight">
-          <button id="btnSmaller" class="btn btn-sq">A-</button>
-          <button id="btnBigger" class="btn btn-sq btn-sq-big">A+</button>
+      <div id="rowHandle" class="handle-row stage-only" role="separator" tabindex="0" aria-orientation="horizontal"
+        aria-label="Resize next-slide preview" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Drag to resize · double-click to reset"><i></i></div>
+      <div class="label-row">
+        <span class="eyebrow">Notes</span>
+        <div class="seg size-seg" role="group" aria-label="Notes text size">
+          <button id="btnSmaller" class="btn" aria-label="Smaller notes text" title="Smaller notes (⌘−)"><span class="a-sm">A</span></button>
+          <button id="notesSize" class="btn size-val" title="Notes text size · click to reset">20 px</button>
+          <button id="btnBigger" class="btn" aria-label="Larger notes text" title="Larger notes (⌘+)"><span class="a-lg">A</span></button>
         </div>
       </div>
-      <div id="notes" class="notes"></div>
+      <div id="notesWrap" class="notes-wrap">
+        <div id="notes" class="notes" tabindex="-1" aria-label="Speaker notes"></div>
+        <button id="notesMore" class="notes-more" tabindex="-1" hidden>More<svg class="ico"><use href="#i-chev-d"/></svg></button>
+        <span id="notesTip" class="size-tip notes-tip" hidden></span>
+      </div>
     </section>
   </main>
 
-  <footer class="foot">
+  <footer id="foot" class="foot">
+    <div id="stripHandle" class="handle-strip" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize slide strip"
+      aria-valuemin="0" aria-valuemax="320" aria-valuenow="208" title="Drag to resize the slide strip · double-click to reset"><i></i></div>
     <div class="foot-row">
-      <span class="eyebrow">ALL SLIDES</span>
-      <span id="pillOrder" class="pill pill-red" hidden>Custom order</span>
-      <span id="pillEdits" class="pill pill-amber" hidden></span>
-      <span class="ellipsis">Click a slide to show it · ← → to step · drag a slide, or Shift + ← →, to reorder · B blacks out the audience</span>
+      <span class="eyebrow">Slides</span>
+      <span id="slideCount" class="count"></span>
+      <button id="btnHelpHint" class="hint-btn" tabindex="-1">Drag to reorder · ⌘/ shortcuts</button>
       <div class="grow"></div>
-      <span id="notice" class="notice ellipsis" hidden></span>
-      <button id="btnEarlier" class="btn" title="Move the current slide one place earlier (Shift + ←)">Move earlier</button>
-      <button id="btnLater" class="btn" title="Move the current slide one place later (Shift + →)">Move later</button>
-      <button id="btnHide" class="btn" title="Hidden slides are skipped when you step through the deck. Click one in the strip to show it.">Hide slide</button>
-      <button id="btnResetOrder" class="btn btn-ghost" title="Go back to the order in the deck file" hidden>Reset order</button>
-      <button id="btnResetText" class="btn btn-ghost" title="Go back to the text in the deck file" hidden>Reset text</button>
-      <button id="btnSaveCopy" class="btn btn-ghost" title="Write the changes into a new file next to the deck" hidden>Save copy…</button>
-      <button id="btnSave" class="btn btn-save" title="Write your order, hidden slides, text and notes changes into the deck file" hidden>Save</button>
+      <div class="seg" role="group" aria-label="Arrange the current slide">
+        <button id="btnEarlier" class="btn btn-icon" aria-label="Move earlier" title="Move earlier (⇧←)"><svg class="ico"><use href="#i-arrow-l"/></svg></button>
+        <button id="btnLater" class="btn btn-icon" aria-label="Move later" title="Move later (⇧→)"><svg class="ico"><use href="#i-arrow-r"/></svg></button>
+        <button id="btnHide" class="btn btn-icon" aria-label="Hide slide" title="Hide slide (⇧⌘H)"><svg class="ico"><use id="hideIco" href="#i-eye-slash"/></svg></button>
+      </div>
+      <div id="changes" class="changes" hidden>
+        <span class="changes-dot" aria-hidden="true"></span>
+        <span id="changesText" class="changes-text"></span>
+        <button id="btnRevert" class="btn btn-ghost" aria-haspopup="menu">Revert</button>
+        <div id="revertMenu" class="menu menu-up" role="menu" hidden>
+          <button id="btnResetOrder" class="menu-item" role="menuitem"><svg class="ico"><use href="#i-check"/></svg>Reset order</button>
+          <button id="btnResetHidden" class="menu-item" role="menuitem"><svg class="ico"><use href="#i-check"/></svg>Restore hidden slides</button>
+          <button id="btnResetText" class="menu-item" role="menuitem"><svg class="ico"><use href="#i-check"/></svg>Reset text</button>
+        </div>
+        <button id="btnSaveCopy" class="btn btn-ghost" title="Write the changes into a new file next to the deck (⇧⌘S)" hidden>Save copy…</button>
+        <button id="btnSave" class="btn btn-primary" title="Save into the deck file (⌘S)">Save</button>
+      </div>
+      <button id="btnStripShow" class="btn btn-ghost" hidden>Show slides</button>
     </div>
-    <div id="strip" class="strip"></div>
+    <div id="strip" class="strip" role="listbox" aria-label="Slides in running order" aria-orientation="horizontal"></div>
   </footer>
 
   <div id="drop" class="drop">
     <div id="dropCard" class="drop-card">
-      <span class="drop-title">Drop a deck to present it</span>
+      <img class="drop-icon" src="icon.png" width="88" height="88" alt="" draggable="false">
+      <span id="dropTitle" class="drop-title">Deck Presenter</span>
       <span id="dropText" class="drop-text"></span>
-      <button id="btnOpenFile" class="btn btn-primary btn-lg">Choose deck…</button>
-      <span id="dropError" class="drop-error" hidden></span>
-      <span id="dropLoading" class="drop-loading" hidden></span>
+      <div id="dropActions" class="drop-actions">
+        <button id="btnOpenFile" class="btn btn-primary btn-lg">Choose deck…</button>
+      </div>
+      <span id="dropHint" class="drop-hint"></span>
+      <div id="dropError" class="drop-error" role="alert" hidden><svg class="ico"><use href="#i-warn"/></svg><span id="dropErrorText"></span></div>
+      <div id="dropRetry" class="drop-actions" hidden>
+        <button id="btnRetry" class="btn">Try again</button>
+        <button id="btnChooseOther" class="btn btn-ghost">Choose another deck…</button>
+      </div>
+      <div id="dropLoading" class="drop-loading" role="status" hidden><span class="spinner"></span><span id="dropLoadingText"></span><button id="btnCancelOpen" class="btn btn-ghost btn-sm" hidden>Cancel</button></div>
       <div id="recent" class="recent" hidden></div>
     </div>
   </div>
 
-  <div id="picker" class="drop picker" hidden>
-    <div class="drop-card picker-card">
+  <div id="picker" class="drop scrim picker" role="dialog" aria-modal="true" aria-labelledby="pickerTitle" hidden>
+    <div class="sheet picker-card">
       <div class="picker-head">
-        <div class="picker-titles">
-          <span class="drop-title">Choose a deck</span>
-          <span id="pickerFolder" class="picker-folder"></span>
-        </div>
-        <button id="btnPickerClose" class="btn btn-ghost" hidden>Cancel</button>
+        <span id="pickerTitle" class="sheet-title">Choose a deck</span>
+        <span class="picker-folder"><svg class="ico"><use href="#i-folder"/></svg><span id="pickerFolder"></span></span>
       </div>
-      <div id="pickerList" class="picker-list"></div>
+      <button id="btnPickerClose" class="btn btn-ghost btn-icon sheet-close" aria-label="Cancel" title="Cancel (Esc)" hidden><svg class="ico"><use href="#i-xmark"/></svg></button>
+      <input id="pickerFilter" class="picker-filter" type="search" placeholder="Filter decks" aria-label="Filter decks" autocomplete="off" spellcheck="false" hidden>
+      <div id="pickerList" class="picker-list" role="listbox" aria-labelledby="pickerTitle"></div>
     </div>
   </div>
 
-  <div id="jump" class="jump" hidden></div>
+  <div id="help" class="drop scrim help" role="dialog" aria-modal="false" aria-labelledby="helpTitle" hidden>
+    <div class="sheet help-card">
+      <div class="help-head"><img src="icon.png" alt="" width="32" height="32" draggable="false"><span id="helpTitle" class="sheet-title">Keyboard shortcuts</span></div>
+      <button id="btnHelpClose" class="btn btn-ghost btn-icon sheet-close" aria-label="Close" title="Close (Esc)"><svg class="ico"><use href="#i-xmark"/></svg></button>
+      <div class="help-cols">
+        <div class="help-group">
+          <h3>Presenting</h3>
+          <div class="help-grid">
+            <span>Next slide</span><span><span class="kbd">→</span><span class="kbd">Space</span></span>
+            <span>Previous slide</span><span><span class="kbd">←</span></span>
+            <span>First / last slide</span><span><span class="kbd">Home</span><span class="kbd">End</span></span>
+            <span>Go to slide</span><span>type <span class="kbd">12</span> then <span class="kbd">↩</span></span>
+            <span>Black screen</span><span><span class="kbd">B</span>or<span class="kbd">.</span></span>
+            <span>Pointer</span><span><span class="kbd">L</span></span>
+            <span>Audience window</span><span><span class="kbd">⌥⌘P</span></span>
+            <span>Audience full screen</span><span><span class="kbd">F</span>in that window</span>
+            <span>Start or pause timer</span><span><span class="kbd">⌥⌘T</span></span>
+          </div>
+        </div>
+        <div class="help-group">
+          <h3>Running order</h3>
+          <div class="help-grid">
+            <span>Reorder</span><span>drag a slide</span>
+            <span>Move current slide</span><span><span class="kbd">⇧←</span><span class="kbd">⇧→</span></span>
+            <span>More for one slide</span><span>right-click it</span>
+            <span>Hide slide</span><span><span class="kbd">⇧⌘H</span></span>
+            <span>Undo / redo</span><span><span class="kbd">⌘Z</span><span class="kbd">⇧⌘Z</span></span>
+            <span>Save into the deck</span><span><span class="kbd">⌘S</span></span>
+            <span>Save a copy</span><span><span class="kbd">⇧⌘S</span></span>
+          </div>
+        </div>
+        <div class="help-group">
+          <h3>View</h3>
+          <div class="help-grid">
+            <span>Scroll notes</span><span><span class="kbd">↑</span><span class="kbd">↓</span></span>
+            <span>Notes text size</span><span><span class="kbd">⌘+</span><span class="kbd">⌘−</span></span>
+            <span>Show or hide next slide</span><span><span class="kbd">⌥⌘N</span></span>
+            <span>Reset layout</span><span><span class="kbd">⌘0</span></span>
+            <span>Resize panels</span><span>drag the handles</span>
+          </div>
+        </div>
+        <div class="help-group">
+          <h3>Editing</h3>
+          <div class="help-grid">
+            <span>Edit slide text and notes</span><span><span class="kbd">⌘E</span></span>
+            <span>Keep a change</span><span><span class="kbd">↩</span></span>
+            <span>Cancel a change</span><span><span class="kbd">Esc</span></span>
+            <span>This list</span><span><span class="kbd">⌘/</span>or<span class="kbd">?</span></span>
+          </div>
+        </div>
+      </div>
+      <span class="help-foot">Slide keys keep working while this is open.</span>
+    </div>
+  </div>
+
+  <div id="confirm" class="drop scrim confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody" hidden>
+    <div class="sheet confirm-card">
+      <span id="confirmTitle" class="confirm-title"></span>
+      <span id="confirmBody" class="confirm-body"></span>
+      <div class="confirm-actions">
+        <button id="confirmCancel" class="btn"></button>
+        <button id="confirmOk" class="btn btn-primary"></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="thumbMenu" class="menu ctx" role="menu" hidden></div>
+  <div id="jump" class="jump" role="status" hidden></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <span id="sizeTip" class="size-tip" hidden></span>
   <div id="shield" class="shield" hidden></div>
+  <div id="sr" class="sr-only" aria-live="polite"></div>
   <input id="file" type="file" accept=".html,.htm,text/html" hidden>
 </div>
 <script src="presenter.js"></script>

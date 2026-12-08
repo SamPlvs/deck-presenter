@@ -14,15 +14,78 @@
 (() => {
 'use strict';
 
+// The app may hand the page a per-launch nonce. It is read and removed before any deck frame
+// exists, so deck scripts cannot use the bridge even though they share this origin.
+const NONCE = window.__dpNonce;
+try { delete window.__dpNonce; } catch (e) {}
+
 const $ = id => document.getElementById(id);
 const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.presenter;
 const isNative = !!bridge;
-const post = msg => { if (bridge) bridge.postMessage(msg); };
+const post = msg => { if (bridge) bridge.postMessage(NONCE ? Object.assign({ nonce: NONCE }, msg) : msg); };
 
-const THUMB_W = 208;
+const THUMB_W = 208, THUMB_MIN = 112, THUMB_MAX = 320, THUMB_GAP = 12;
+const NOTE_SIZES = [12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 56, 64, 72];
 const MIRROR_NOTE = 'This deck does not use the deck stage, so the presenter runs it in mirror mode.\n\n' +
   'Arrow keys, Page Up / Page Down and Space are sent to both the audience window and the view on the left, ' +
   'so they move together. Slide numbers, notes, the next-slide preview and the slide strip need a <deck-stage> deck.';
+
+document.documentElement.classList.toggle('is-native', isNative);
+
+/* ── Motion ─────────────────────────────────────────────────────────────────────────────────
+   Everything that moves checks this. The audience window and the current slide never animate. */
+const reduceMQ = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const reduced = () => !!(reduceMQ && reduceMQ.matches);
+const EASE_OUT = 'cubic-bezier(.32,.72,0,1)', EASE_SPRING = 'cubic-bezier(.34,1.26,.64,1)', EASE_STD = 'cubic-bezier(.2,0,0,1)';
+const animate = (el, frames, opts) => { if (!el || reduced() || !el.animate) return null; try { return el.animate(frames, opts); } catch (e) { return null; } };
+
+// Shows or hides an overlay. Hiding plays its exit animation (.is-leaving) before display:none;
+// showing again part-way through cancels the exit.
+function setShown(el, on) {
+  if (!el) return;
+  if (on) {
+    if (el.__leave) { clearTimeout(el.__leave); el.__leave = 0; el.classList.remove('is-leaving'); }
+    if (el.hidden) el.hidden = false;
+    return;
+  }
+  if (el.hidden || el.__leave) return;
+  if (reduced()) { el.hidden = true; return; }
+  el.classList.add('is-leaving');
+  el.__leave = setTimeout(() => { el.__leave = 0; el.classList.remove('is-leaving'); el.hidden = true; }, 200);
+}
+
+/* ── Appearance. Dark by default; light follows the system unless a choice is pinned. ──── */
+const THEME_KEY = 'deck-presenter:theme';
+const sysDark = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+let themeChoice = 'system';
+const normTheme = v => (v === 'light' || v === 'dark') ? v : 'system';
+const sysTheme = () => (sysDark && !sysDark.matches) ? 'light' : 'dark';
+function applyTheme(choice, resolved) {
+  choice = normTheme(choice);
+  resolved = (resolved === 'light' || resolved === 'dark') ? resolved : (choice === 'system' ? sysTheme() : choice);
+  themeChoice = choice;
+  const root = document.documentElement, shown = root.dataset.theme || sysTheme();
+  const settle = () => { if (choice === 'system') delete root.dataset.theme; else root.dataset.theme = choice; };
+  if (shown !== resolved && document.startViewTransition && !reduced()) {
+    root.dataset.theme = shown; // pin what is on screen, then crossfade to the new scheme
+    try {
+      const vt = document.startViewTransition(() => { root.dataset.theme = resolved; });
+      vt.finished.then(settle, settle);
+    } catch (e) { settle(); }
+  } else settle();
+  renderThemeButton();
+}
+function renderThemeButton() {
+  const label = 'Appearance: ' + ({ system: 'System', light: 'Light', dark: 'Dark' })[themeChoice];
+  const use = $('themeIco'); if (use) use.setAttribute('href', themeChoice === 'light' ? '#i-sun' : themeChoice === 'dark' ? '#i-moon' : '#i-half');
+  const b = $('btnTheme'); if (b) { b.title = label; b.setAttribute('aria-label', label); }
+}
+function cycleTheme() {
+  const next = themeChoice === 'system' ? 'light' : themeChoice === 'light' ? 'dark' : 'system';
+  applyTheme(next);
+  if (isNative) post({ cmd: 'appearance', value: next });
+  else { try { if (next === 'system') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, next); } catch (e) {} }
+}
 
 /* ── Storage ──────────────────────────────────────────────────────────────────────────────
    The Mac app hands over a snapshot at start-up (Presenter.init) and keeps every write;
@@ -46,21 +109,25 @@ const store = {
 
 /* ── Elements and state ─────────────────────────────────────────────────────────────────── */
 const E = {};
-['btnSwitch', 'remain', 'btnTarget', 'targetMenu', 'btnPointer', 'btnSaveCopy', 'picker', 'pickerFolder', 'pickerList',
-  'btnPickerClose', 'jump',
-  'app', 'deckName', 'btnOpen', 'blackPill', 'clock', 'timer', 'btnTimer', 'btnTimerReset', 'pos', 'btnAudience',
-  'btnAudienceClose', 'main', 'curLabel', 'curBox', 'cur', 'btnPrev', 'btnNext', 'btnReplay', 'editHint', 'btnEdit',
+['btnSwitch', 'remain', 'btnTarget', 'targetMenu', 'targetLabel', 'btnPointer', 'btnSaveCopy', 'picker', 'pickerFolder', 'pickerList',
+  'pickerFilter', 'btnPickerClose', 'jump', 'timerBox', 'timerSub', 'timerBar', 'audLabel', 'btnTheme', 'posMain', 'posOf',
+  'app', 'deckName', 'btnOpen', 'blackVeil', 'clock', 'timer', 'btnTimer', 'btnTimerReset', 'pos', 'btnAudience',
+  'btnAudienceClose', 'main', 'curLabel', 'curBox', 'cur', 'btnPrev', 'btnNext', 'btnReplay', 'editHint', 'btnEdit', 'editLabel',
   'colHandle', 'side', 'nextHead', 'btnNextToggle', 'nextBox', 'nxt', 'endCard', 'rowHandle', 'btnSmaller', 'btnBigger',
-  'notes', 'pillOrder', 'pillEdits', 'notice', 'btnEarlier', 'btnLater', 'btnHide', 'btnResetOrder', 'btnResetText',
-  'btnSave', 'strip', 'drop', 'dropCard', 'dropText', 'btnOpenFile', 'dropError', 'dropLoading', 'recent', 'shield',
-  'file'].forEach(id => { E[id] = $(id); });
+  'notesSize', 'notes', 'notesWrap', 'notesMore', 'notesTip', 'foot', 'stripHandle', 'slideCount', 'btnHelpHint', 'btnStripShow',
+  'btnEarlier', 'btnLater', 'btnHide', 'hideIco', 'changes', 'changesText', 'btnRevert', 'revertMenu',
+  'btnResetOrder', 'btnResetHidden', 'btnResetText',
+  'btnSave', 'strip', 'drop', 'dropCard', 'dropTitle', 'dropText', 'dropActions', 'dropHint', 'btnOpenFile', 'dropError',
+  'dropErrorText', 'dropRetry', 'btnRetry', 'btnChooseOther', 'dropLoading', 'dropLoadingText', 'btnCancelOpen', 'recent',
+  'help', 'btnHelpClose', 'confirm', 'confirmTitle', 'confirmBody', 'confirmOk', 'confirmCancel', 'thumbMenu',
+  'toasts', 'sizeTip', 'shield', 'sr', 'file'].forEach(id => { E[id] = $(id); });
 
 const S = {
   i: 0, slides: [], order: [], hidden: {}, elapsed: 0, running: false, now: new Date(),
-  notesSize: 20, side: 0.37, nextScale: 1,
-  loaded: false, loading: false, fileName: '', error: '', drag: false, dragFrom: -1, dragOver: -1, notice: '',
+  notesSize: 20, side: 0.37, nextScale: 1, thumbW: THUMB_W, stripOpen: true,
+  loaded: false, loading: false, reloading: false, slow: 0, fileName: '', error: '', errorRetry: false, drag: false,
   canSave: false, editing: false, edited: 0, resizing: '', audience: false, black: false, mode: 'stage', recent: [],
-  target: 0, targetMenu: false, pointer: false, picker: null, folder: null, jump: ''
+  target: 0, targetMenu: false, revertMenu: false, pointer: false, picker: null, folder: null, jump: '', help: false
 };
 
 let deck = null;        // { url, name, id }
@@ -69,8 +136,10 @@ let html = null;        // deck source text, for saved copies
 let secs = null, dw = 1920, dh = 1080, sig = '', keys = null;
 let edits = {}, orig = {}, fileHidden = [];
 let thumbNodes = {}, thumbVer = {}, thumbSheet = null, thumbCSS = '', thumbLinks = [];
-let aw = null, awPoll = 0, lastNext = 1, dragFrom = -1, autoDx = 0, autoTimer = 0, noteTimer = 0, reTimer = 0;
+let aw = null, awPoll = 0, lastNext = 1, reTimer = 0;
 let blobUrl = null, dragDepth = 0, forwarding = false, stripSig = '';
+let lastOpen = null;    // the last deck asked for, for Try again
+let resumeNext = null;  // after an in-place save, the reload of the same deck keeps its place
 
 let queued = false;
 function set(patch) {
@@ -94,7 +163,18 @@ const pad = n => String(n).padStart(2, '0');
 const text = (node, v) => { if (node.textContent !== v) node.textContent = v; };
 const navKey = e => ['ArrowRight', 'ArrowLeft', 'PageDown', 'PageUp', ' ', 'Home', 'End'].includes(e.key);
 const blackKey = e => e.key === 'b' || e.key === 'B' || e.key === '.';
+const undoKey = e => (e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'z' || e.key === 'Z');
+// Keys the presenter owns wherever focus is: in the current slide, the audience window or here.
+const presenterKey = e => undoKey(e) || (!e.metaKey && !e.ctrlKey && !e.altKey && (
+  navKey(e) || blackKey(e) || e.key === 'l' || e.key === 'L' || /^[0-9]$/.test(e.key) || e.key === '?' ||
+  ((e.key === 'Enter' || e.key === 'Backspace') && !!S.jump) || e.key === 'Escape' ||
+  e.key === 'ArrowUp' || e.key === 'ArrowDown'));
+// True while text is being typed somewhere in the presenter page itself.
+const typingHere = t => !!(t && t.nodeType === 1 && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
 const play = m => { try { const p = m.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
+const say = msg => { E.sr.textContent = ''; setTimeout(() => { E.sr.textContent = msg; }, 30); };
 
 function getText(url) {
   return fetch(url).then(r => (r.ok || r.status === 0) ? r.text() : null).catch(() => new Promise(res => {
@@ -107,6 +187,15 @@ function getText(url) {
 
 /* ── Opening a deck ─────────────────────────────────────────────────────────────────────── */
 function browse() {
+  // Opening another deck reloads the audience screen, so ask first while it is showing.
+  if (audienceOpen() && S.loaded) {
+    confirmSheet({ title: 'Replace the deck on the audience screen?', body: 'The audience window will show the new deck from its first slide.',
+      ok: 'Choose deck…', cancel: 'Keep presenting', onOk: browseNow });
+    return;
+  }
+  browseNow();
+}
+function browseNow() {
   if (isNative) { post({ cmd: 'open' }); return; }
   E.file.value = ''; E.file.click();
 }
@@ -123,11 +212,27 @@ async function openFile(f) {
 
 // A deck held as text (a file picked in a browser, or the deck carried inside a presenter
 // bundle). `outer` is the file it came from when that is not the deck itself.
-function openText(name, src, id, outer) {
+function openText(name, src, id, outer, resume) {
   if (blobUrl) { const old = blobUrl; setTimeout(() => URL.revokeObjectURL(old), 60000); }
-  blobUrl = URL.createObjectURL(new Blob([src], { type: 'text/html' }));
+  let page = src;
+  // A deck carried inside a presenter bundle is served from a blob: URL, which has no folder.
+  // Point its relative images and videos at the folder the bundle sits in. Saving is unaffected:
+  // it rewrites the bundle file itself.
+  if (outer && outer.url && !/<base[\s>]/i.test(src)) {
+    let base = ''; try { base = new URL('.', outer.url).href; } catch (e) {}
+    if (base) {
+      // With a <base>, history.replaceState('#3') would resolve to another URL and throw, so
+      // fragment-only URLs keep resolving against the page itself.
+      const tag = '<base href="' + base.replace(/"/g, '&quot;') + '"><script>(function(){var u=location.href.split("#")[0];' +
+        '["replaceState","pushState"].forEach(function(k){var f=history[k];history[k]=function(s,t,x){' +
+        'if(typeof x==="string"&&x.charAt(0)==="#")x=u+x;return f.call(history,s,t,x);};});})();<\/script>';
+      const m = /<head\b[^>]*>/i.exec(src);
+      page = m ? src.slice(0, m.index + m[0].length) + tag + src.slice(m.index + m[0].length) : tag + src;
+    }
+  }
+  blobUrl = URL.createObjectURL(new Blob([page], { type: 'text/html' }));
   openDeck({ url: blobUrl, name, id: id || name, text: outer ? null : src, outer, folder: deck && deck.folder, path: deck && deck.path,
-    title: deck && deck.title });
+    title: deck && deck.title, resume });
 }
 
 function navigate(fr, url, t) {
@@ -136,30 +241,60 @@ function navigate(fr, url, t) {
   fr.src = url;
 }
 
+let slowTimer = 0;
 function openDeck(d) {
   const t = ++token;
   if (S.editing) { try { commitAll(); } catch (e) {} }
+  // The same deck coming back right after an in-place save (or a crash) keeps its place.
+  let resume = d.resume || null;
+  if (!resume && resumeNext && resumeNext.id === (d.id || d.name || d.url) && Date.now() - resumeNext.at < 20000) resume = resumeNext;
+  if (!d.outer) resumeNext = null;
+  if (!d.outer) lastOpen = d;
   deck = { url: d.url, name: d.name || 'Deck.html', id: d.id || d.name || d.url, outer: d.outer || null,
-    folder: d.folder || null, path: d.path || '', title: d.title || (deck && d.outer && deck.title) || '' };
+    folder: d.folder || null, path: d.path || '', title: d.title || (deck && d.outer && deck.title) || '', resume };
   html = typeof d.text === 'string' ? d.text : null;
   secs = null; edits = {}; orig = {}; thumbNodes = {}; thumbVer = {}; thumbSheet = null; thumbCSS = ''; thumbLinks = [];
-  E.strip.textContent = ''; stripSig = '';
-  set({ loaded: false, loading: true, error: '', fileName: deck.name, editing: false, mode: 'stage', slides: [], order: [],
-    hidden: {}, i: 0, edited: 0, canSave: false, notice: '', dragFrom: -1, dragOver: -1, black: false, picker: null,
-    folder: deck.folder });
+  hist = []; fut = []; postUndo();
+  if (drag) cancelDrag();
+  E.strip.textContent = ''; stripSig = ''; thumbEls.clear(); lastOrderSig = '';
+  lastNotesFor = -1; imgRetries = 0;
+  closeThumbMenu();
+  const patch = { loaded: false, loading: true, reloading: !!resume, slow: 0, error: '', errorRetry: false, fileName: deck.name,
+    editing: false, mode: 'stage', slides: [], order: [], hidden: {}, i: 0, edited: 0, canSave: false, picker: null,
+    folder: deck.folder, revertMenu: false };
+  if (!resume) patch.black = false;
+  set(patch);
+  postDirty(false);
+  clearInterval(slowTimer);
+  const t0 = Date.now();
+  slowTimer = setInterval(() => {
+    if (t !== token || !S.loading) { clearInterval(slowTimer); return; }
+    const s = Math.round((Date.now() - t0) / 1000);
+    if (s >= 5) set({ slow: s });
+  }, 1000);
   navigate(E.cur, deck.url, t);
   navigate(E.nxt, deck.url, t);
   waitStage(E.cur, t, true).then(st => {
     if (t !== token) return;
     if (st && st.embedded) {
       // A presenter bundle: present the deck inside it; saving writes back into the bundle file.
-      openText(deck.name, st.embedded.html, deck.id, { url: deck.url, name: deck.name });
+      openText(deck.name, st.embedded.html, deck.id, { url: deck.url, name: deck.name }, resume);
       return;
     }
     if (st === 'mirror') { startMirror(t); return; }
-    if (!st) { set({ loading: false, error: 'This deck did not finish loading within 40 seconds.' }); post({ cmd: 'loaded', error: true }); return; }
+    if (!st) {
+      set({ loading: false, reloading: false, error: 'This deck did not finish loading within 40 seconds.', errorRetry: true });
+      post({ cmd: 'loaded', error: true }); return;
+    }
     startStage(t, st);
   });
+}
+// Cancel a slow open: back to the welcome card.
+function cancelOpen() {
+  token++; clearInterval(slowTimer);
+  try { E.cur.src = 'about:blank'; E.nxt.src = 'about:blank'; } catch (e) {}
+  deck = null; html = null;
+  set({ loading: false, reloading: false, loaded: false, error: '', slow: 0, fileName: '' });
 }
 
 // Waits for a frame to show the deck stage. With detect on, also recognises a presenter bundle
@@ -175,7 +310,17 @@ function waitStage(fr, t, detect) {
         if (detect && doc) {
           let emb = null; try { emb = doc.defaultView.__EMBEDDED_DECK__; } catch (e) {}
           if (emb && typeof emb.html === 'string' && emb.html) { res({ embedded: emb }); return; }
-          if (!st && doc.readyState === 'complete' && Date.now() - fr.__at > 6000) { res('mirror'); return; }
+          if (!st && doc.readyState === 'complete') {
+            // Known slide frameworks are mirrored at once; a page with no sign of a deck stage
+            // (and no Claude bundle still unpacking) after 2.5 s; anything else after 6 s.
+            let known = false, maybe = true;
+            try {
+              const w = doc.defaultView;
+              known = !!(w.Reveal || w.remark || w.impress || doc.querySelector('.marpit, .reveal .slides, .remark-slides-area'));
+              maybe = !!(doc.querySelector('deck-stage, x-import, script[type="__bundler/template"]') || (w.customElements && w.customElements.get('deck-stage')));
+            } catch (e) {}
+            if (Date.now() - fr.__at > (known ? 400 : maybe ? 6000 : 2500)) { res('mirror'); return; }
+          }
         }
       }
       if (Date.now() - t0 > 40000) { res(null); return; }
@@ -208,12 +353,12 @@ function startStage(t, st) {
   secs = ss;
   dw = +st.getAttribute('width') || 1920; dh = +st.getAttribute('height') || 1080;
   E.app.style.setProperty('--deck-ar', (dw / dh).toFixed(4));
-  E.app.style.setProperty('--thumb-h', Math.round(THUMB_W * dh / dw) + 'px');
+  setThumbVars();
   const notes = notesFor(doc, ss);
-  const slides = ss.map((s, k) => ({
-    label: s.getAttribute('data-label') || (s.getAttribute('data-screen-label') || '').replace(/^\d+\s+/, '') || 'Slide ' + (k + 1),
-    notes: notes[k], skip: s.hasAttribute('data-deck-skip')
-  }));
+  const slides = ss.map((s, k) => {
+    const named = s.getAttribute('data-label') || (s.getAttribute('data-screen-label') || '').replace(/^\d+\s+/, '');
+    return { label: named || 'Slide ' + (k + 1), auto: !named, notes: notes[k], skip: s.hasAttribute('data-deck-skip') };
+  });
   // Saved order, hidden slides and text edits are only reused for the same deck: same file, same slides in the same order.
   sig = slides.length + '|' + slides.map(s => s.label).join('␟');
   keys = { order: 'deck-presenter:order:' + deck.id, edits: 'deck-presenter:edits:' + deck.id, hidden: 'deck-presenter:hidden:' + deck.id };
@@ -221,17 +366,31 @@ function startStage(t, st) {
   fileHidden = slides.map((s, k) => s.skip ? k : -1).filter(k => k >= 0);
   const hidden = restoreHidden(slides.length);
   prepareThumbStyles(doc);
+  healImages(doc);
   hookPrimary(E.cur, st);
   syncSkip(doc, hidden);
   const edited = restoreEdits(doc, slides);
-  const first = Math.max(0, nextVisible(order, hidden, -1));
-  set({ loaded: true, loading: false, i: first, slides, order, hidden, notice: '', canSave: false, dragFrom: -1,
-    dragOver: -1, editing: false, edited, mode: 'stage' });
+  let first = Math.max(0, nextVisible(order, hidden, -1));
+  // Back after an in-place save or a crash: the same place in the running order, the same timer.
+  const rs = deck.resume;
+  if (rs) {
+    let p = typeof rs.deckIndex === 'number' && !rs.sameFile ? order.indexOf(rs.deckIndex) : -1;
+    if (p < 0 && typeof rs.pos === 'number') p = rs.pos;
+    if (p >= 0) first = Math.min(p, order.length - 1);
+    const patch = {};
+    if (typeof rs.elapsed === 'number') { patch.elapsed = rs.elapsed; timerBase(rs.elapsed); }
+    if (typeof rs.running === 'boolean') patch.running = rs.running;
+    set(patch);
+  }
+  set({ loaded: true, loading: false, reloading: false, slow: 0, i: first, slides, order, hidden, canSave: false,
+    editing: false, edited, mode: 'stage' });
+  lastNotesFor = order[first];
   st.goTo(order[first]);
   mediaSync('current');
   waitStage(E.nxt, t, false).then(n => {
     if (!n || t !== token) return;
     const nd = docOf(E.nxt);
+    healImages(nd);
     syncSkip(nd, S.hidden); applyAll(nd); hookNext(nd, n);
     const k = nextVisible(S.order, S.hidden, S.i);
     n.goTo(S.order[k >= 0 ? k : S.i]);
@@ -245,18 +404,83 @@ function startStage(t, st) {
     const p = html && sourceParts(html), doc2 = p && parseInner(p.inner);
     set({ canSave: !!(doc2 && doc2.slides.length === slides.length) });
   });
-  requestAnimationFrame(() => center(S.i));
-  if (pendingNotice) { note(pendingNotice); pendingNotice = ''; }
+  const scroll = rs && typeof rs.scroll === 'number' ? rs.scroll : null;
+  requestAnimationFrame(() => { if (scroll !== null) { E.strip.scrollLeft = scroll; updateStripFades(); } else reveal(S.i, true); });
+  if (rs && rs.audience && !audienceOpen()) setTimeout(() => { if (t === token && S.loaded) openAudience(); }, 300);
+  warnOnline(doc);
   post({ cmd: 'loaded', slides: slides.length, mode: 'stage', name: deck.name });
+  postLive(true);
+}
+
+// Online video and remote scripts need the internet, and YouTube may refuse to play inside the
+// app. Say so once, while there is time to fix it.
+function warnOnline(doc) {
+  try {
+    const sel = 'iframe[src*="youtube.com/embed"], iframe[src*="youtube-nocookie.com"], iframe[src*="player.vimeo.com"], ' +
+      'script[src^="http:"], script[src^="https:"], link[rel="stylesheet"][href^="http"]';
+    const hits = doc.querySelectorAll(sel);
+    if (!hits.length) return;
+    const video = [...hits].some(n => n.tagName === 'IFRAME');
+    toast(video ? 'This deck plays online video' : 'This deck loads files from the internet', {
+      kind: 'warn', ms: 9000,
+      sub: video ? 'It needs internet, and YouTube may not play inside Deck Presenter. A video file in the deck’s folder plays offline.'
+        : 'Without a connection some slides may not look right.'
+    });
+  } catch (e) {}
 }
 
 /* ── Mirror mode: decks without <deck-stage> ────────────────────────────────────────────── */
 function startMirror(t) {
-  set({ loaded: true, loading: false, mode: 'mirror', slides: [], order: [], hidden: {}, i: 0, canSave: false, edited: 0 });
-  try { E.cur.contentWindow.addEventListener('keydown', e => mirrorKey(e, 'current'), true); } catch (e) {}
+  set({ loaded: true, loading: false, reloading: false, slow: 0, mode: 'mirror', slides: [], order: [], hidden: {}, i: 0, canSave: false, edited: 0, mirror: null });
+  try {
+    const cw = E.cur.contentWindow, cd = cw.document;
+    cw.addEventListener('keydown', e => { mirrorKey(e, 'current'); refreshMirrorSoon(); }, true);
+    cw.addEventListener('click', refreshMirrorSoon, true);
+    // Decks that keep their place in the URL (reveal, Marp, remark, impress, shower…) stay in step
+    // even when the audience window was opened or reopened part-way through.
+    cw.addEventListener('hashchange', () => {
+      try { if (audienceOpen() && aw.location.hash !== cw.location.hash) aw.location.hash = cw.location.hash; } catch (e) {}
+      refreshMirror();
+    });
+    try { if (cw.Reveal && typeof cw.Reveal.on === 'function') cw.Reveal.on('slidechanged', refreshMirror); } catch (e) {}
+    // Media a deck creates later still plays its sound from one place only.
+    cd.addEventListener('play', e => { if (audienceOpen() && e.target && 'muted' in e.target) e.target.muted = true; }, true);
+    warnOnline(cd);
+  } catch (e) {}
   if (audienceOpen()) reloadAudience(t);
+  refreshMirror();
   post({ cmd: 'loaded', slides: 0, mode: 'mirror', name: deck.name });
 }
+
+// Mirror mode still shows where the talk is and the speaker notes for reveal.js decks (through
+// its API) and for decks laid out the reveal way (.reveal .slides > section, aside.notes).
+// Anything else keeps the plain mirror-mode explanation.
+function mirrorInfo() {
+  try {
+    const w = E.cur.contentWindow, doc = w.document, R = w.Reveal;
+    if (R && typeof R.getTotalSlides === 'function' && typeof R.getSlidePastCount === 'function') {
+      const total = R.getTotalSlides(), pos = R.getSlidePastCount();
+      let notes = typeof R.getSlideNotes === 'function' ? R.getSlideNotes() : '';
+      return { pos, total, notes: plainText(notes || '') };
+    }
+    const all = [...doc.querySelectorAll('.reveal .slides section')].filter(s => !s.querySelector('section'));
+    if (!all.length) return null;
+    const cur = all.find(s => s.classList.contains('present'));
+    if (!cur) return null;
+    const aside = [...cur.children].find(c => c.matches('aside.notes'));
+    const notes = cur.getAttribute('data-notes') || (aside ? aside.textContent : '');
+    return { pos: all.indexOf(cur), total: all.length, notes: (notes || '').replace(/[ \t]+/g, ' ').trim() };
+  } catch (e) { return null; }
+}
+function refreshMirror() {
+  if (S.mode !== 'mirror' || !S.loaded) return;
+  const m = mirrorInfo(), o = S.mirror;
+  if (!m && !o) return;
+  if (m && o && m.pos === o.pos && m.total === o.total && m.notes === o.notes) return;
+  set({ mirror: m });
+}
+let mirrorSoon = 0;
+function refreshMirrorSoon() { clearTimeout(mirrorSoon); mirrorSoon = setTimeout(refreshMirror, 80); }
 
 function mirrorKey(e, from) {
   if (forwarding || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -268,6 +492,7 @@ function mirrorKey(e, from) {
     if (from !== 'audience' && audienceOpen()) targets.push(aw);
     targets.forEach(w => dispatchKey(w, e));
   } finally { forwarding = false; }
+  refreshMirrorSoon();
 }
 
 function dispatchKey(w, e) {
@@ -286,14 +511,22 @@ function hookPrimary(fr, st) {
   st.addEventListener('slidechange', e => { fromDeck(e); mediaSync('current'); });
   win.addEventListener('keydown', e => {
     if (S.editing) {
-      // Typing belongs to the text being edited: the deck's own shortcuts must not see it.
+      // The deck's own shortcuts never see keys while editing.
       e.stopImmediatePropagation();
-      if (e.key === 'Escape') { e.preventDefault(); setEditing(false); }
-      else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const a = doc.activeElement; if (a && a !== doc.body && a.blur) a.blur(); }
+      const a = doc.activeElement, block = a && a.closest && a.closest('[data-pe]');
+      // Presentation clickers send Page Up / Page Down: they always move, even mid-edit.
+      if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); commitAll(); advance(e.key === 'PageDown' ? 1 : -1); return; }
+      if (block) {
+        // Typing belongs to the text being edited. Return keeps it, Esc puts the text back.
+        if (e.key === 'Escape') { e.preventDefault(); if (block.__pe) setHtml(block, block.__pe.base); block.blur(); }
+        else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); block.blur(); }
+        return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); setEditing(false); return; }
+      if (presenterKey(e)) { e.preventDefault(); key(e); }
       return;
     }
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (navKey(e) || blackKey(e) || e.key === 'l' || e.key === 'L') { e.stopImmediatePropagation(); e.preventDefault(); key(e); }
+    if (presenterKey(e)) { e.stopImmediatePropagation(); e.preventDefault(); key(e); }
   }, true);
   hookPointer(doc);
   ['keyup', 'keypress', 'click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(t =>
@@ -333,25 +566,61 @@ function fromDeck(e) {
 }
 
 function key(e) {
-  if (S.picker && e.key === 'Escape' && S.loaded) { set({ picker: null }); return; }
-  if (S.targetMenu && e.key === 'Escape') { set({ targetMenu: false }); return; }
-  if (!S.loaded || S.picker) return;
+  if (e.__dp) return; // already handled once (a key forwarded from a deck view bubbles no further, but be safe)
+  e.__dp = true;
+  const k = e.key, typing = typingHere(e.target) && e.target !== E.notes ? true : (S.editing && e.target === E.notes);
+  // Undo and redo for the running order (text being typed keeps its own undo).
+  if (undoKey(e)) {
+    if (typing || !S.loaded || S.mode !== 'stage') return;
+    e.preventDefault(); if (e.shiftKey) redo(); else undo(); return;
+  }
+  // The browser build has no menu bar: a few of the app's shortcuts live here.
+  if (!isNative && (e.metaKey || e.ctrlKey) && !e.altKey) {
+    if (k === '/') { e.preventDefault(); set({ help: !S.help }); return; }
+    if ((k === 's' || k === 'S') && S.loaded) { e.preventDefault(); saveDeck('save'); return; }
+    if ((k === 'e' || k === 'E') && S.loaded) { e.preventDefault(); setEditing(!S.editing); return; }
+  }
+  if (S.confirm) { if (k === 'Escape') { e.preventDefault(); closeConfirm(false); } return; }
+  if (thumbMenuOpen() && k === 'Escape') { e.preventDefault(); closeThumbMenu(); return; }
+  if (S.revertMenu && k === 'Escape') { set({ revertMenu: false }); return; }
+  if (S.targetMenu && k === 'Escape') { set({ targetMenu: false }); return; }
+  if (S.picker) { pickerKey(e); return; }
+  if (S.help && (k === 'Escape' || k === '?')) { e.preventDefault(); set({ help: false }); return; }
+  if (drag && k === 'Escape') { e.preventDefault(); cancelDrag(); return; }
+  if (!S.loaded) { recentKey(e); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (S.editing && e.target === E.notes) { if (e.key === 'Escape') { e.preventDefault(); setEditing(false); } return; }
-  if (e.key === 'Escape' && S.editing) { setEditing(false); return; }
-  if (e.key === 'Escape' && S.jump) { set({ jump: '' }); return; }
+  if (S.editing && e.target === E.notes) {
+    // Notes being typed: a clicker still moves; Esc puts the notes back as they were.
+    if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); commitAll(); advance(k === 'PageDown' ? 1 : -1); return; }
+    if (k === 'Escape') { e.preventDefault(); revertNotesField(); E.notes.blur(); }
+    return;
+  }
+  if (typing) return;
+  if (k === '?') { e.preventDefault(); set({ help: !S.help }); return; }
+  if (k === 'Escape' && S.editing) { setEditing(false); return; }
+  if (k === 'Escape' && S.jump) { set({ jump: '' }); return; }
   if (blackKey(e)) { if (audienceOpen()) { e.preventDefault(); toggleBlack(); } return; }
-  if ((e.key === 'l' || e.key === 'L') && S.mode === 'stage') { e.preventDefault(); togglePointer(); return; }
+  if ((k === 'l' || k === 'L') && S.mode === 'stage') { e.preventDefault(); togglePointer(); return; }
   // Typing a slide number and Return jumps there.
-  if (S.mode === 'stage' && /^[0-9]$/.test(e.key)) { e.preventDefault(); setJump(S.jump + e.key); return; }
-  if (S.mode === 'stage' && e.key === 'Enter' && S.jump) { e.preventDefault(); jumpTo(+S.jump); return; }
-  if (S.mode === 'stage' && e.key === 'Backspace' && S.jump) { e.preventDefault(); setJump(S.jump.slice(0, -1)); return; }
+  if (S.mode === 'stage' && /^[0-9]$/.test(k)) { e.preventDefault(); setJump(S.jump + k); return; }
+  if (S.mode === 'stage' && k === 'Enter' && S.jump) { e.preventDefault(); jumpTo(+S.jump); return; }
+  if (S.mode === 'stage' && k === 'Backspace' && S.jump) { e.preventDefault(); setJump(S.jump.slice(0, -1)); return; }
   if (S.mode === 'mirror') { if (navKey(e)) { e.preventDefault(); mirrorKey(e, 'presenter'); } return; }
-  if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); move(S.i, S.i + (e.key === 'ArrowRight' ? 1 : -1)); return; }
-  if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); advance(1); }
-  else if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); advance(-1); }
-  else if (e.key === 'Home') edge(false);
-  else if (e.key === 'End') edge(true);
+  // ↑ / ↓ scroll the notes, three lines at a time.
+  if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); scrollNotes(k === 'ArrowDown' ? 1 : -1); return; }
+  if (e.shiftKey && (k === 'ArrowRight' || k === 'ArrowLeft')) { e.preventDefault(); moveAt(S.i, S.i + (k === 'ArrowRight' ? 1 : -1)); return; }
+  if (['ArrowRight', 'PageDown', ' '].includes(k)) { e.preventDefault(); advance(1); }
+  else if (['ArrowLeft', 'PageUp'].includes(k)) { e.preventDefault(); advance(-1); }
+  else if (k === 'Home') { e.preventDefault(); edge(false); }
+  else if (k === 'End') { e.preventDefault(); edge(true); }
+}
+// Three lines at a time, or a panel less one line for More; either way it lands on a whole line.
+function scrollNotes(dir, page) {
+  const n = E.notes, lh = notesLine();
+  const rows = Math.max(1, Math.floor((n.clientHeight - NOTES_PAD) / lh));
+  const by = (page ? Math.max(1, rows - 1) : 3) * lh;
+  const to = clamp(Math.round((n.scrollTop + dir * by) / lh) * lh, 0, Math.max(0, n.scrollHeight - n.clientHeight));
+  try { n.scrollTo({ top: to, behavior: reduced() ? 'auto' : 'smooth' }); } catch (e) { n.scrollTop = to; }
 }
 
 /* ── Moving through the deck ────────────────────────────────────────────────────────────── */
@@ -375,15 +644,24 @@ function go(n) {
   const o = S.order, h = S.hidden, total = o.length; if (!total) return;
   n = Math.max(0, Math.min(total - 1, n));
   if (S.editing) commitAll();
+  // Notes being typed were just committed to the slide they belong to; the panel now follows.
+  if (document.activeElement === E.notes) E.notes.__d = undefined;
   if (S.black) setBlack(false);
+  const moved = n !== S.i;
   set({ i: n });
   const c = stageOf(docOf(E.cur)), x = stageOf(docOf(E.nxt)), k = nextVisible(o, h, n);
+  // The current slide and the audience change instantly; only the preview dips and recovers.
   if (c && c.goTo) c.goTo(o[n]);
-  if (x && x.goTo) x.goTo(o[k >= 0 ? k : n]);
+  if (x && x.goTo) { if (moved && S.nextScale > 0) animate(E.nxt, [{ opacity: .25 }, { opacity: 1 }], { duration: 200, easing: EASE_STD }); x.goTo(o[k >= 0 ? k : n]); }
   const a = stageOf(audDoc()); if (a && a.goTo) a.goTo(o[n]);
   if (S.editing) markSlide(o[n]);
   if (S.edited) reapplySoon();
-  requestAnimationFrame(() => center(n));
+  requestAnimationFrame(() => reveal(n));
+  if (moved) {
+    const vis = o.filter(d => !h[d]), at = vis.indexOf(o[n]), sl = S.slides[o[n]] || {};
+    say(at >= 0 ? 'Slide ' + (at + 1) + ' of ' + vis.length + (sl.label ? ', ' + sl.label : '') : 'Hidden slide' + (sl.label ? ', ' + sl.label : ''));
+  }
+  postLive();
 }
 
 let jumpTimer = 0;
@@ -396,12 +674,24 @@ function jumpTo(n) {
   clearTimeout(jumpTimer);
   const vis = S.order.map((d, k) => S.hidden[d] ? -1 : k).filter(k => k >= 0);
   set({ jump: '' });
-  if (n >= 1 && n <= vis.length) go(vis[n - 1]); else note('There is no slide ' + n + '.');
+  if (n >= 1 && n <= vis.length) go(vis[n - 1]); else note('There is no slide ' + n + '.', 'warn');
 }
 
-function center(n) {
+// Keeps a thumbnail in view without sliding the strip on every step: nothing moves while the
+// slide sits in the middle 70% of the strip.
+function reveal(n, instant) {
   const strip = E.strip, el = strip.children[n];
-  if (el) strip.scrollLeft = el.offsetLeft - strip.clientWidth / 2 + el.offsetWidth / 2;
+  if (!el || !strip.clientWidth) return;
+  const left = el.offsetLeft - strip.scrollLeft, w = strip.clientWidth, margin = w * 0.15;
+  if (!instant && left >= margin && left + el.offsetWidth <= w - margin) return;
+  const to = Math.max(0, el.offsetLeft - w / 2 + el.offsetWidth / 2);
+  if (instant || reduced()) strip.scrollLeft = to;
+  else { try { strip.scrollTo({ left: to, behavior: 'smooth' }); } catch (e) { strip.scrollLeft = to; } }
+}
+function updateStripFades() {
+  const s = E.strip, max = s.scrollWidth - s.clientWidth;
+  s.classList.toggle('fade-l', s.scrollLeft > 2);
+  s.classList.toggle('fade-r', s.scrollLeft < max - 2);
 }
 
 function replay() {
@@ -420,14 +710,52 @@ function mediaSync(role) {
   const st = stageOf(doc);
   const active = st ? [...st.querySelectorAll('section')].find(s => s.hasAttribute('data-deck-active')) : null;
   const changed = doc.__dpActive !== active; doc.__dpActive = active;
+  const all = secsOf(doc);
   for (const m of list) {
+    // The deck's own muted state, as first seen, is what the presenter's copy goes back to.
+    if (!('__dpMuted' in m)) m.__dpMuted = m.muted;
     if (role === 'next') { m.muted = true; if (!m.paused) m.pause(); continue; }
-    if (role === 'current') m.muted = audienceOpen() ? true : m.defaultMuted;
+    if (role === 'current') m.muted = audienceOpen() ? true : m.__dpMuted;
     if (!active) continue;
-    if (!active.contains(m)) { if (!m.paused) m.pause(); }
+    // Media outside every slide (background music, say) is left to the deck.
+    const owner = all.find(s => s.contains(m));
+    if (!owner) continue;
+    if (owner !== active) { if (!m.paused) m.pause(); }
     else if (changed && m.autoplay) { try { m.currentTime = 0; } catch (e) {} play(m); }
   }
 }
+
+/* Images that come up broken get two more tries. Now and then WebKit shows the broken-image
+   glyph for a deck's data: URI image in one view while the other views show it fine (seen with
+   the deck inside a presenter bundle, which loads from a blob: URL). Loading it again fixes it. */
+let imgRetries = 0;
+function retryImage(img) {
+  const src = img.getAttribute('src'), n = img.__dpTries || 0;
+  if (!src || n >= 2) { if (src) img.__dpBroken = true; return; }
+  img.__dpTries = n + 1;
+  setTimeout(() => {
+    if (img.complete && img.naturalWidth) return;
+    imgRetries++;
+    img.removeAttribute('src'); img.setAttribute('src', src);
+  }, 150 * (n + 1));
+}
+// An image counts as broken only when it cannot be decoded: an SVG with no size of its own also
+// reports a natural width of 0.
+function checkImage(img) {
+  if (!img.complete || img.naturalWidth || !img.getAttribute('src')) return;
+  try { img.decode().then(() => { img.__dpBroken = false; }, () => retryImage(img)); } catch (e) { retryImage(img); }
+}
+function healImages(doc) {
+  if (!doc || doc.__dpHeal) return;
+  doc.__dpHeal = true;
+  try {
+    doc.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG') retryImage(t); }, true);
+    doc.addEventListener('load', e => { const t = e.target; if (t && t.tagName === 'IMG') t.__dpBroken = false; }, true);
+    const sweep = () => { try { for (const img of doc.images) checkImage(img); } catch (e) {} };
+    sweep(); setTimeout(sweep, 1200);
+  } catch (e) {}
+}
+const brokenIn = doc => { try { return doc ? [...doc.images].filter(i => i.__dpBroken).length : null; } catch (e) { return null; } };
 
 function twinOf(m, src, dst) {
   const a = secsOf(src), b = secsOf(dst);
@@ -455,15 +783,19 @@ function openAudience() {
   if (audienceOpen()) { if (isNative) post({ cmd: 'focusAudience' }); else try { aw.focus(); } catch (e) {} return; }
   post({ cmd: 'audienceOpening' });
   const here = S.mode === 'stage' && S.order.length ? S.order[S.i] + 1 : 0;
-  const url = noHash(deck.url) + (here ? '#' + here : '');
+  // Mirror mode: open at the place the presenter's view is at, when the deck keeps it in the URL.
+  let hash = here ? '#' + here : '';
+  if (S.mode === 'mirror') { try { hash = E.cur.contentWindow.location.hash || ''; } catch (e) {} }
+  const url = noHash(deck.url) + hash;
   aw = window.open(url, 'deck-audience', 'width=1280,height=720');
-  if (!aw) { note('The audience window was blocked. Allow pop-ups for this page.'); return; }
+  if (!aw) { note('The audience window was blocked. Allow pop-ups for this page.', 'error'); return; }
   set({ audience: true, black: false });
-  if (!S.running && !S.elapsed) set({ running: true }); // the timer starts with the show
+  if (!S.running && !S.elapsed) setRunning(true); // the timer starts with the show
   hookAudience(token);
   clearInterval(awPoll);
   awPoll = setInterval(() => { if (!audienceOpen()) audienceGone(); }, 1000);
   mediaSync('current');
+  postLive(true);
 }
 
 function reloadAudience(t) {
@@ -481,6 +813,7 @@ function hookAudience(t) {
     const st = here && stageOf(doc);
     if (stageReady(st)) {
       st.setAttribute('no-rail', ''); presenting(doc);
+      healImages(doc);
       syncSkip(doc, S.hidden); applyAll(doc);
       st.goTo(S.order[S.i]);
       st.addEventListener('slidechange', e => { fromDeck(e); mediaSync('audience'); });
@@ -503,7 +836,7 @@ function hookAudienceKeys(w) {
       if (e.key === 'Escape') { if (isNative) { e.preventDefault(); post({ cmd: 'audienceExitFullscreen' }); } return; }
       if (blackKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); toggleBlack(); return; }
       if (S.mode === 'mirror') { mirrorKey(e, 'audience'); return; }
-      if (navKey(e)) { e.stopImmediatePropagation(); e.preventDefault(); key(e); }
+      if (presenterKey(e)) { e.stopImmediatePropagation(); e.preventDefault(); key(e); }
     }, true);
   } catch (err) {}
 }
@@ -521,17 +854,26 @@ function closeAudience() {
   else try { if (aw) aw.close(); } catch (e) {}
   audienceGone();
 }
+// The close button in the page asks first: one stray click would show the room your desktop.
+// (The app's menu item is a deliberate choice and closes at once.)
+function askCloseAudience() {
+  if (!audienceOpen()) { closeAudience(); return; }
+  confirmSheet({ title: 'Close the audience window?', body: 'The audience will see your desktop instead of the deck.',
+    ok: 'Close audience window', cancel: 'Keep presenting', danger: true, onOk: closeAudience });
+}
 
 function audienceGone() {
   if (!aw && !S.audience) return;
   aw = null; clearInterval(awPoll);
   set({ audience: false, black: false });
   mediaSync('current');
+  postLive(true);
 }
 
 function setBlack(on) {
   if (on && !audienceOpen()) return;
   set({ black: on }); applyBlack();
+  postLive(true);
 }
 function toggleBlack() { setBlack(!S.black); }
 function applyBlack() {
@@ -593,48 +935,149 @@ function togglePointer() {
    for the last two minutes and red once over. ────────────────────────────────────────────── */
 const LENGTHS = [0, 5, 10, 15, 20, 30, 45, 60];
 function setTarget(min) { set({ target: min, targetMenu: false }); rememberLayout(); }
+const checkIco = () => '<svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>';
 function renderTargetMenu() {
   if (E.targetMenu.__built) return;
   E.targetMenu.__built = true;
   const t = document.createElement('span'); t.className = 'menu-title'; t.textContent = 'Talk length'; E.targetMenu.appendChild(t);
   LENGTHS.forEach(m => {
     const b = document.createElement('button'); b.className = 'menu-item'; b.dataset.min = m;
-    b.textContent = m ? m + ' min' : 'No countdown';
+    b.setAttribute('role', 'menuitemradio');
+    b.innerHTML = checkIco() + '<span></span>';
+    b.lastChild.textContent = m ? m + ' min' : 'No countdown';
     b.addEventListener('click', () => setTarget(m));
     E.targetMenu.appendChild(b);
   });
 }
 
+/* The timer counts wall-clock time, so it stays right when timers are throttled or the Mac sleeps. */
+let runStart = 0, runAcc = 0, timerUndo = null;
+function timerBase(sec) { runAcc = sec; runStart = Date.now(); }
+function timerNow() { return Math.floor(runAcc + (S.running ? (Date.now() - runStart) / 1000 : 0)); }
+function setRunning(on) {
+  if (on === S.running) return;
+  if (on) runStart = Date.now(); else runAcc += (Date.now() - runStart) / 1000;
+  set({ running: on });
+  set({ elapsed: timerNow() });
+  postLive(true);
+}
+// Reset at once, with a way back for eight seconds.
+function resetTimer(withUndo) {
+  const was = { elapsed: timerNow(), running: S.running };
+  runAcc = 0; runStart = Date.now();
+  set({ elapsed: 0, running: false });
+  postLive(true);
+  if (withUndo && was.elapsed > 0) {
+    toast('Timer reset', { kind: 'info', ms: 8000, action: { label: 'Undo', fn: () => { runAcc = was.elapsed; runStart = Date.now(); set({ elapsed: was.elapsed, running: was.running }); } } });
+  }
+}
+const mmss = s => pad(Math.floor(s / 60)) + ':' + pad(s % 60);
+
 /* ── Choosing a deck from a folder ─────────────────────────────────────────────────────── */
 function fmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
-const KIND_LABEL = { deck: '', embedded: 'With presenter', html: 'Not a deck-stage deck' };
-let pickerSig = '';
+const KIND_BADGE = { embedded: 'With presenter', html: '' };
+let pickerSig = '', pickerWasOpen = false, pickerReturn = null, pickerOpening = '';
+const svgUse = (id, cls) => '<svg class="ico' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#' + id + '"/></svg>';
+function pickerRows() { return [...E.pickerList.querySelectorAll('.picker-item')]; }
+function focusPickerRow(el) {
+  pickerRows().forEach(r => { const on = r === el; r.classList.toggle('is-focus', on); r.tabIndex = on ? 0 : -1; r.setAttribute('aria-selected', on ? 'true' : 'false'); });
+  if (el) { if (document.activeElement !== E.pickerFilter) el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest' }); }
+}
+function chooseEntry(root, it, row) {
+  const go = () => {
+    pickerOpening = it.path;
+    if (row) { const r = row.querySelector('.picker-size'); if (r) r.innerHTML = '<span class="spinner" style="width:14px;height:14px"></span>'; }
+    post({ cmd: 'openEntry', root, entry: it.path });
+  };
+  if (deck && deck.path === it.path && S.loaded) { set({ picker: null }); return; }
+  if (audienceOpen() && S.loaded) {
+    confirmSheet({ title: 'Replace the deck on the audience screen?', body: '“' + it.name + '” will show in the audience window from its first slide.',
+      ok: 'Open deck', cancel: 'Keep presenting', onOk: go });
+    return;
+  }
+  go();
+}
 function renderPicker() {
   const p = S.picker;
-  E.picker.hidden = !p;
+  setShown(E.picker, !!p);
   E.btnPickerClose.hidden = !S.loaded;
-  if (!p) { pickerSig = ''; return; }
-  const sigNow = JSON.stringify(p) + '|' + (deck ? deck.path : '');
+  if (!p) {
+    const chosen = !!pickerOpening;
+    pickerSig = ''; pickerOpening = '';
+    if (pickerWasOpen) {
+      pickerWasOpen = false;
+      // Closed without choosing: the app lets go of the folder it opened for the picker.
+      if (!chosen) post({ cmd: 'pickerClosed' });
+      if (pickerReturn && pickerReturn.focus) try { pickerReturn.focus({ preventScroll: true }); } catch (e) {}
+    }
+    return;
+  }
+  const filter = (E.pickerFilter.value || '').trim().toLowerCase();
+  const sigNow = JSON.stringify(p) + '|' + (deck ? deck.path : '') + '|' + filter;
   if (sigNow === pickerSig) return;
+  const first = !pickerWasOpen;
+  if (first) { pickerWasOpen = true; pickerReturn = document.activeElement; E.pickerFilter.value = ''; }
   pickerSig = sigNow;
   text(E.pickerFolder, p.display || p.folder || '');
+  E.pickerFolder.parentNode.title = p.folder || p.display || '';
+  const many = p.items.length > 8;
+  E.pickerFilter.hidden = !many;
   E.pickerList.textContent = '';
-  const groups = [['Decks', p.items.filter(i => i.kind !== 'html')], ['Other HTML files', p.items.filter(i => i.kind === 'html')]];
+  const match = it => !filter || (it.name + ' ' + (it.rel || '')).toLowerCase().includes(filter);
+  const groups = [['Decks', p.items.filter(i => i.kind !== 'html' && match(i))], ['Other HTML files', p.items.filter(i => i.kind === 'html' && match(i))]];
+  let current = null, count = 0;
   groups.forEach(([title, items]) => {
     if (!items.length) return;
-    const h = document.createElement('span'); h.className = 'eyebrow picker-group'; h.textContent = title.toUpperCase();
+    const h = document.createElement('div'); h.className = 'picker-group'; h.textContent = title; h.setAttribute('role', 'presentation');
     E.pickerList.appendChild(h);
     items.forEach(it => {
-      const b = document.createElement('button');
-      b.className = 'picker-item' + (deck && deck.path === it.path ? ' is-current' : '');
-      const name = document.createElement('span'); name.className = 'picker-name'; name.textContent = it.name;
-      const meta = document.createElement('span'); meta.className = 'picker-meta';
-      meta.textContent = [it.rel, KIND_LABEL[it.kind], fmtSize(it.size || 0)].filter(Boolean).join(' · ');
-      b.append(name, meta);
-      b.addEventListener('click', () => { post({ cmd: 'openEntry', root: p.path, entry: it.path }); });
+      count++;
+      const b = document.createElement('button'), cur = !!(deck && deck.path === it.path);
+      b.className = 'picker-item' + (cur ? ' is-current' : '');
+      b.setAttribute('role', 'option'); b.tabIndex = -1;
+      b.title = it.path + (it.size ? ' · ' + fmtSize(it.size) : '');
+      b.innerHTML = svgUse(it.kind === 'html' ? 'i-doc' : 'i-play-rect') + '<span class="picker-text"><span class="picker-name"></span><span class="picker-meta"></span></span>' +
+        (cur ? svgUse('i-check', 'ico-check') : '<span class="picker-size"></span>');
+      b.querySelector('.picker-name').textContent = it.name;
+      const meta = b.querySelector('.picker-meta');
+      if (it.rel) { const r = document.createElement('span'); r.className = 'ellipsis'; r.textContent = it.rel; meta.appendChild(r); }
+      if (KIND_BADGE[it.kind]) { const g = document.createElement('span'); g.className = 'badge'; g.textContent = KIND_BADGE[it.kind]; meta.appendChild(g); }
+      if (!cur) b.querySelector('.picker-size').textContent = fmtSize(it.size || 0);
+      if (pickerOpening === it.path) { const r = b.querySelector('.picker-size'); if (r) r.innerHTML = '<span class="spinner" style="width:14px;height:14px"></span>'; }
+      b.addEventListener('click', () => chooseEntry(p.path, it, b));
+      b.addEventListener('mousemove', () => { if (!b.classList.contains('is-focus')) focusPickerRow(b); });
+      if (cur) current = b;
       E.pickerList.appendChild(b);
     });
   });
+  if (!count) { const n = document.createElement('div'); n.className = 'picker-empty'; n.textContent = 'No decks match “' + E.pickerFilter.value.trim() + '”.'; E.pickerList.appendChild(n); }
+  const rows = pickerRows();
+  if (first) {
+    requestAnimationFrame(() => {
+      if (many) E.pickerFilter.focus({ preventScroll: true });
+      focusPickerRow(current || rows[0] || null);
+    });
+  } else focusPickerRow(rows[0] || null);
+}
+function pickerKey(e) {
+  const k = e.key, rows = pickerRows(), at = rows.findIndex(r => r.classList.contains('is-focus'));
+  if (k === 'Escape') {
+    e.preventDefault();
+    if (E.pickerFilter.value) { E.pickerFilter.value = ''; renderPicker(); return; }
+    if (S.loaded) set({ picker: null });
+    return;
+  }
+  if (!rows.length) return;
+  if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); focusPickerRow(rows[clamp(at + (k === 'ArrowDown' ? 1 : -1), 0, rows.length - 1)]); return; }
+  if ((k === 'Home' || k === 'End') && e.target !== E.pickerFilter) { e.preventDefault(); focusPickerRow(rows[k === 'Home' ? 0 : rows.length - 1]); return; }
+  if (k === 'Enter') { e.preventDefault(); (rows[at] || rows[0]).click(); return; }
+  // Type-ahead when there is no filter field: jump to the first name that starts with the letters typed.
+  if (e.target !== E.pickerFilter && k.length === 1 && !e.metaKey && !e.ctrlKey && /\S/.test(k)) {
+    clearTimeout(pickerKey.t); pickerKey.buf = (pickerKey.buf || '') + k.toLowerCase();
+    pickerKey.t = setTimeout(() => { pickerKey.buf = ''; }, 500);
+    const hit = rows.find(r => r.querySelector('.picker-name').textContent.toLowerCase().startsWith(pickerKey.buf));
+    if (hit) focusPickerRow(hit);
+  }
 }
 
 /* ── Hidden slides ──────────────────────────────────────────────────────────────────────── */
@@ -657,21 +1100,40 @@ function restoreHidden(n) {
   }
   return h;
 }
-function toggleHidden() {
+// Hides or shows the slide at a place in the running order (the current one by default). This
+// never changes what the audience sees.
+function toggleHidden(pos) {
   if (!S.loaded || S.mode !== 'stage') return;
-  const o = S.order, d = o[S.i], h = Object.assign({}, S.hidden);
-  if (h[d]) delete h[d]; else h[d] = true;
-  if (o.every(x => h[x])) { note('At least one slide has to stay visible.'); return; }
-  set({ hidden: h, notice: '' });
+  const p = typeof pos === 'number' ? pos : S.i, o = S.order, d = o[p], h = Object.assign({}, S.hidden);
+  if (d === undefined) return;
+  const hide = !h[d];
+  if (hide) h[d] = true; else delete h[d];
+  if (o.every(x => h[x])) { note('At least one slide has to stay visible.', 'warn'); return; }
+  record(hide ? 'Hide Slide' : 'Show Slide');
+  applyHidden(h);
+  const label = (S.slides[d] || {}).label || 'slide';
+  toast((hide ? 'Hid “' : 'Showing “') + label + '”', { kind: 'info', sub: hide ? 'Skipped when you step through' : '', undo: true });
+  say(hide ? 'Hid ' + label : 'Showing ' + label);
+}
+function applyHidden(h) {
+  const o = S.order;
+  set({ hidden: h });
   if (!hiddenChanged(h)) store.remove(keys.hidden);
-  else store.set(keys.hidden, JSON.stringify({ sig, hidden: Object.keys(h).map(Number) }));
+  else store.set(keys.hidden, JSON.stringify({ sig, hidden: Object.keys(h).filter(k => h[k]).map(Number) }));
   allDocs().forEach(doc => syncSkip(doc, h));
   const x = stageOf(docOf(E.nxt)), k = nextVisible(o, h, S.i);
   if (x && x.goTo) x.goTo(o[k >= 0 ? k : S.i]);
 }
+function restoreHiddenFromFile() {
+  record('Restore Hidden Slides');
+  const h = {}; fileHidden.forEach(k => { h[k] = true; });
+  applyHidden(h);
+  toast('Hidden slides restored from the file', { kind: 'info', undo: true });
+}
 
 /* ── Reordering. The deck file is never changed: the presenter keeps its own running order
-   (position → slide in the file) and drives every window through it. ─────────────────── */
+   (position → slide in the file) and drives every window through it. Every way of reordering
+   (drag, ⇧← / ⇧→, the buttons, the context menu, undo) ends in move() or applyOrder(). ─── */
 function move(from, to) {
   const o = S.order.slice(), total = o.length;
   if (from < 0 || from >= total) return;
@@ -679,63 +1141,217 @@ function move(from, to) {
   const [m] = o.splice(from, 1); o.splice(to, 0, m);
   applyOrder(o);
 }
-function resetOrder() { applyOrder(S.order.map((_, k) => k)); }
+// A move the person made: recorded for undo, confirmed with a toast.
+function moveAt(from, to, how) {
+  const total = S.order.length;
+  if (!S.loaded || S.mode !== 'stage' || from < 0 || from >= total) return;
+  to = clamp(to, 0, total - 1); if (to === from) return;
+  const d = S.order[from];
+  record('Move Slide');
+  justMoved = d;
+  move(from, to);
+  const vis = S.order.filter(x => !S.hidden[x]), at = vis.indexOf(d) + 1, label = (S.slides[d] || {}).label || 'Slide';
+  if (how !== 'quiet') toast('Moved “' + label + '” to ' + (at > 0 ? at : 'position ' + (to + 1)), { kind: 'info', undo: true });
+  say('Moved ' + label + ' to position ' + (to + 1));
+}
+function resetOrder() {
+  if (S.order.every((v, k) => v === k)) return;
+  record('Reset Order');
+  applyOrder(S.order.map((_, k) => k));
+  toast('Order reset to the file', { kind: 'info', undo: true });
+}
 function applyOrder(o) {
   const shown = S.order[S.i], i = Math.max(0, o.indexOf(shown)), k = nextVisible(o, S.hidden, i);
-  set({ order: o, i, notice: '' });
+  set({ order: o, i });
   if (o.every((v, n) => v === n)) store.remove(keys.order);
   else store.set(keys.order, JSON.stringify({ sig, order: o }));
   const x = stageOf(docOf(E.nxt)); if (x && x.goTo) x.goTo(o[k >= 0 ? k : i]);
-  setTimeout(() => center(i), 0);
+  postLive();
 }
 function restoreOrder(n) {
   const sv = store.json(keys.order);
   if (sv && sv.sig === sig && Array.isArray(sv.order) && sv.order.length === n && sv.order.slice().sort((a, b) => a - b).every((v, k) => v === k)) return sv.order;
   return Array.from({ length: n }, (_, k) => k);
 }
-function endDrag() {
-  dragFrom = -1; autoDx = 0;
-  if (S.dragFrom !== -1 || S.dragOver !== -1) set({ dragFrom: -1, dragOver: -1 });
+
+/* ── Undo and redo for the running order, hidden slides and Reset text. Typing in a text
+   block keeps WebKit's own undo. ──────────────────────────────────────────────────────── */
+let hist = [], fut = [];
+const clone = v => JSON.parse(JSON.stringify(v));
+function snapshot(label, withText) {
+  return { label, withText: !!withText, order: S.order.slice(), hidden: Object.assign({}, S.hidden),
+    edits: withText ? clone(edits) : null, orig: withText ? clone(orig) : null };
 }
-// While a slide is dragged near either end of the strip, the strip scrolls so any place can be reached.
-function autoScroll(dx) {
-  autoDx = dx;
-  if (!dx || autoTimer) return;
-  autoTimer = setInterval(() => {
-    if (!autoDx || dragFrom < 0) { clearInterval(autoTimer); autoTimer = 0; return; }
-    E.strip.scrollBy({ left: autoDx, behavior: 'instant' });
-  }, 16);
+function record(label, withText) {
+  hist.push(snapshot(label, withText)); if (hist.length > 50) hist.shift();
+  fut = []; postUndo();
 }
-function note(msg) { set({ notice: msg }); clearTimeout(noteTimer); noteTimer = setTimeout(() => set({ notice: '' }), 6000); }
+function restoreSnap(sn) {
+  if (sn.order.join(',') !== S.order.join(',')) applyOrder(sn.order.slice());
+  const a = Object.keys(S.hidden).filter(k => S.hidden[k]).sort().join(','), b = Object.keys(sn.hidden).filter(k => sn.hidden[k]).sort().join(',');
+  if (a !== b) applyHidden(Object.assign({}, sn.hidden));
+  if (sn.withText) restoreText(sn.edits, sn.orig);
+}
+function undo() {
+  const sn = hist.pop(); if (!sn) { note('Nothing to undo.', 'info'); return; }
+  fut.push(snapshot(sn.label, sn.withText));
+  restoreSnap(sn); postUndo();
+  toast('Undid ' + sn.label.toLowerCase(), { kind: 'info', ms: 2500 });
+}
+function redo() {
+  const sn = fut.pop(); if (!sn) return;
+  hist.push(snapshot(sn.label, sn.withText));
+  restoreSnap(sn); postUndo();
+  toast('Redid ' + sn.label.toLowerCase(), { kind: 'info', ms: 2500 });
+}
+function postUndo() {
+  const h = hist[hist.length - 1], f = fut[fut.length - 1];
+  post({ cmd: 'undoState', canUndo: !!h, canRedo: !!f, undo: h ? h.label : '', redo: f ? f.label : '', typing: !!S.editing });
+}
+
+// Old entry point for messages; everything shows as a toast now.
+function note(msg, kind) { toast(msg, { kind: kind || 'info' }); }
 
 /* ── Panel sizes. One handle between the current slide and the side column, one between the
    next-slide preview and the notes. Dragging the second all the way up hides the preview. ── */
+// Three handles: between the slide and the side column ('col'), between the next-slide preview
+// and the notes ('next'), and above the slide strip ('strip'). Each can be dragged, nudged with
+// the arrow keys when focused, and reset with a double-click or Return. While one is dragged
+// nothing animates; discrete changes (toggle, reset, snap) glide.
+let pendingHide = false, tipTimer = 0;
 function startResize(kind, e) {
+  if (e.button !== undefined && e.button !== 0) return;
   e.preventDefault();
-  try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
-  const mv = ev => onResize(kind, ev);
+  const handle = e.currentTarget;
+  try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+  const y0 = e.clientY, w0 = thumbWidth(), open0 = S.stripOpen;
+  const mv = ev => onResize(kind, ev, { y0, w0, open0 });
   const up = () => {
     window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
-    set({ resizing: '' }); rememberLayout();
+    handle.classList.remove('is-active');
+    document.documentElement.classList.remove('is-resizing');
+    if (kind === 'next' && pendingHide) { pendingHide = false; lastNext = 1; E.nextBox.classList.remove('is-fading'); set({ nextScale: 0 }); }
+    set({ resizing: '' }); rememberLayout(); hideTip(0);
   };
   window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  handle.classList.add('is-active');
+  document.documentElement.classList.add('is-resizing');
   set({ resizing: kind });
+  showTip(kind, handle);
 }
-function onResize(kind, ev) {
+function onResize(kind, ev, g) {
   if (kind === 'col') {
     const r = E.main.getBoundingClientRect(), w = r.width - 40;
-    if (w > 0) set({ side: Math.max(0.2, Math.min(0.65, (r.right - 30 - ev.clientX) / w)) });
-  } else {
+    if (w > 0) set({ side: clamp((r.right - 30 - ev.clientX) / w, 0.2, 0.65) });
+  } else if (kind === 'next') {
     const h = ev.clientY - E.nextHead.getBoundingClientRect().bottom - 13, s = (h * dw / dh) / E.side.clientWidth;
-    set({ nextScale: s < 0.15 ? 0 : Math.min(1, s) });
+    // Below 15% the preview will hide on release: it fades to say so, and comes back if dragged out again.
+    pendingHide = s < 0.15;
+    E.nextBox.classList.toggle('is-fading', pendingHide);
+    set({ nextScale: pendingHide ? 0.15 : Math.min(1, s) });
+  } else {
+    const w = (g.open0 ? g.w0 : 90) + (g.y0 - ev.clientY) * (dw / dh);
+    if (w < 90) set({ stripOpen: false });
+    else set({ stripOpen: true, thumbW: Math.round(clamp(w, THUMB_MIN, THUMB_MAX)) });
+    setThumbVars();
+  }
+  showTip(kind, ev);
+}
+function sizeText(kind) {
+  if (kind === 'col') return 'Notes ' + Math.round(S.side * 100) + '%';
+  // What is on screen: a short window can hold the preview and the strip below the size chosen.
+  if (kind === 'next') return pendingHide ? 'Release to hide' : S.nextScale > 0 ? 'Next ' + Math.round(Math.min(S.nextScale, E.nextBox.offsetWidth / (E.side.clientWidth || 1)) * 100) + '%' : 'Next hidden';
+  return S.stripOpen ? 'Slides ' + thumbWidth() + ' px' : 'Release to hide slides';
+}
+function showTip(kind, at) {
+  const t = E.sizeTip;
+  t.textContent = sizeText(kind);
+  t.classList.toggle('is-warn', (kind === 'next' && pendingHide) || (kind === 'strip' && !S.stripOpen));
+  t.hidden = false;
+  let x, y;
+  if (at && typeof at.clientX === 'number') { x = at.clientX + 14; y = at.clientY + 14; }
+  else { const r = (at || E.colHandle).getBoundingClientRect(); x = r.left + r.width / 2 + 12; y = r.top + r.height / 2 - 12; }
+  const w = t.offsetWidth || 90;
+  t.style.left = Math.min(x, innerWidth - w - 8) + 'px'; t.style.top = Math.min(y, innerHeight - 36) + 'px';
+}
+function hideTip(ms) { clearTimeout(tipTimer); tipTimer = setTimeout(() => { E.sizeTip.hidden = true; }, ms || 0); }
+// Discrete layout changes glide; drags never do.
+function glide() {
+  if (reduced()) return;
+  E.main.classList.add('is-animating');
+  clearTimeout(glide.t); glide.t = setTimeout(() => E.main.classList.remove('is-animating'), 360);
+}
+function setNextScale(s, animateIt) {
+  const was = S.nextScale;
+  set({ nextScale: s }); rememberLayout();
+  if (animateIt && !reduced()) {
+    if (was === 0 && s > 0) requestAnimationFrame(() => animate(E.nextBox, [{ opacity: 0, transform: 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE_OUT }));
   }
 }
 function toggleNext() {
   const s = S.nextScale, to = s > 0 ? 0 : (lastNext || 1);
-  if (s > 0) lastNext = s;
-  set({ nextScale: to }); rememberLayout();
+  if (s > 0) {
+    lastNext = s;
+    // Fade out, then take it out of the layout.
+    const a = animate(E.nextBox, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: EASE_STD });
+    if (a) { a.onfinish = () => setNextScale(0); return; }
+  }
+  setNextScale(to, true);
 }
-function rememberLayout() { store.set('deck-presenter:layout', JSON.stringify({ side: S.side, nextScale: S.nextScale, notesSize: S.notesSize, target: S.target })); }
+function resetHandle(kind) {
+  if (kind === 'col') { glide(); set({ side: 0.37 }); }
+  else if (kind === 'next') setNextScale(1, true);
+  else { set({ thumbW: THUMB_W, stripOpen: true }); setThumbVars(); }
+  rememberLayout();
+}
+function handleKey(kind, e) {
+  const k = e.key, big = e.shiftKey;
+  let used = true;
+  if (kind === 'col') {
+    if (k === 'ArrowLeft' || k === 'ArrowRight') set({ side: clamp(S.side + (k === 'ArrowLeft' ? 1 : -1) * (big ? 0.1 : 0.02), 0.2, 0.65) });
+    else if (k === 'Home') set({ side: 0.2 }); else if (k === 'End') set({ side: 0.65 });
+    else if (k === 'Enter') resetHandle('col'); else used = false;
+  } else if (kind === 'next') {
+    if (k === 'ArrowUp' || k === 'ArrowDown') {
+      const s = clamp((S.nextScale || 0) + (k === 'ArrowDown' ? 1 : -1) * (big ? 0.2 : 0.05), 0, 1);
+      setNextScale(s < 0.15 ? 0 : s);
+    } else if (k === 'Home') setNextScale(0); else if (k === 'End') setNextScale(1, true);
+    else if (k === 'Enter') resetHandle('next'); else used = false;
+  } else {
+    if (k === 'ArrowUp' || k === 'ArrowDown') {
+      const w = S.thumbW + (k === 'ArrowUp' ? 1 : -1) * (big ? 48 : 16);
+      if (!S.stripOpen && k === 'ArrowUp') set({ stripOpen: true });
+      else if (w < THUMB_MIN) set({ stripOpen: false });
+      else set({ thumbW: clamp(w, THUMB_MIN, THUMB_MAX), stripOpen: true });
+      setThumbVars();
+    } else if (k === 'Enter') resetHandle('strip'); else used = false;
+  }
+  if (!used) return;
+  e.preventDefault(); e.stopPropagation();
+  rememberLayout();
+  showTip(kind, e.currentTarget); hideTip(900);
+}
+function toggleStrip() { set({ stripOpen: !S.stripOpen }); setThumbVars(); rememberLayout(); }
+// The thumbnail width on screen: the chosen width, but no taller than 15% of the window, so on a
+// short window the slide, the next-slide preview and the notes keep their room (and a 4:3 deck's
+// strip is no taller than a 16:9 one's).
+function thumbWidth() {
+  const maxH = (window.innerHeight || 900) * 0.15;
+  return Math.round(clamp(maxH * dw / dh, THUMB_MIN, S.thumbW));
+}
+let shownThumbW = 0;
+function setThumbVars() {
+  const w = thumbWidth(), h = Math.round(w * dh / dw);
+  shownThumbW = w;
+  E.app.style.setProperty('--thumb-w', w + 'px');
+  E.app.style.setProperty('--thumb-h', h + 'px');
+  // Resize the existing thumbnails in place: no shadow roots are rebuilt.
+  for (const d of Object.keys(thumbNodes)) { const n = thumbNodes[d]; if (n) n.style.transform = 'scale(' + (w / dw) + ')'; }
+}
+function rememberLayout() {
+  store.set('deck-presenter:layout', JSON.stringify({ side: S.side, nextScale: S.nextScale, notesSize: S.notesSize, target: S.target,
+    thumbW: S.thumbW, stripOpen: S.stripOpen }));
+}
 function restoreLayout() {
   const l = store.json('deck-presenter:layout');
   if (!l || typeof l !== 'object') return;
@@ -743,10 +1359,33 @@ function restoreLayout() {
   if (LENGTHS.includes(l.target)) p.target = l.target;
   if (l.side >= 0.2 && l.side <= 0.65) p.side = l.side;
   if (l.nextScale >= 0 && l.nextScale <= 1) p.nextScale = l.nextScale;
-  if (l.notesSize >= 14 && l.notesSize <= 36) p.notesSize = l.notesSize;
+  if (l.notesSize >= 12 && l.notesSize <= 72) p.notesSize = l.notesSize;
+  if (l.thumbW >= THUMB_MIN && l.thumbW <= THUMB_MAX) p.thumbW = Math.round(l.thumbW);
+  if (typeof l.stripOpen === 'boolean') p.stripOpen = l.stripOpen;
   set(p);
+  setThumbVars();
 }
-function setNotesSize(n) { set({ notesSize: n }); rememberLayout(); }
+// Notes text: 12 to 72 px in comfortable steps, from the buttons, ⌘+ / ⌘−, ⌘-scroll or a pinch.
+let layoutTimer = 0;
+function setNotesSize(n, quiet) {
+  n = Math.round(clamp(n, 12, 72));
+  if (n === S.notesSize) return;
+  set({ notesSize: n });
+  clearTimeout(layoutTimer); layoutTimer = setTimeout(rememberLayout, quiet ? 300 : 0);
+}
+function stepNotes(dir) {
+  const s = S.notesSize;
+  let k = NOTE_SIZES.findIndex(v => v >= s);
+  if (k < 0) k = NOTE_SIZES.length - 1;
+  const next = dir > 0 ? (NOTE_SIZES[k] > s ? NOTE_SIZES[k] : NOTE_SIZES[Math.min(k + 1, NOTE_SIZES.length - 1)])
+    : NOTE_SIZES[Math.max(0, k - 1)];
+  setNotesSize(next);
+  flashNotesTip();
+}
+function flashNotesTip() {
+  E.notesTip.textContent = S.notesSize + ' px'; E.notesTip.hidden = false;
+  clearTimeout(flashNotesTip.t); flashNotesTip.t = setTimeout(() => { E.notesTip.hidden = true; }, 800);
+}
 
 /* ── Text editing. Each edit is one text block on one slide, addressed by the slide's place in
    the file and the block's position inside the slide, so the same edit can be replayed in
@@ -866,12 +1505,14 @@ function commit(el) {
   rememberEdits();
   for (const doc of otherDocs()) { const x = find(doc, m.d, m.key); if (x && x.tagName === el.tagName) setHtml(x, h); }
   invalidateThumb(m.d);
-  set({ edited: countEdits(), notice: '' });
+  set({ edited: countEdits() });
 }
 // Speaker notes are edited in the notes panel while Edit is on, and saved as data-speaker-notes.
 function commitNotes() {
   if (!S.editing || !E.notes.isContentEditable) return;
-  const d = S.order[S.i], sl = S.slides[d]; if (!sl) return;
+  // The slide whose notes the panel is showing, which is not always the current one: a click on
+  // Next keeps focus in the panel until render() catches up.
+  const d = E.notes.__d, sl = S.slides[d]; if (d === undefined || !sl) return;
   const v = E.notes.innerText.replace(/ /g, ' ').replace(/\n+$/, '');
   if (v === sl.notes) return;
   const o = orig[d] || (orig[d] = {}); if (!('notes' in o)) o.notes = sl.notes;
@@ -881,11 +1522,16 @@ function commitNotes() {
   const slides = S.slides.slice(); slides[d] = Object.assign({}, sl, { notes: v });
   allDocs().forEach(doc => { const sec = secsOf(doc)[d]; if (sec) sec.setAttribute('data-speaker-notes', v); });
   rememberEdits();
-  set({ slides, edited: countEdits(), notice: '' });
+  set({ slides, edited: countEdits() });
 }
 function commitAll() {
   const doc = docOf(E.cur); if (doc) doc.querySelectorAll('[data-pe]').forEach(commit);
   commitNotes();
+}
+// Esc in the notes panel: back to the notes as they were before this round of typing.
+function revertNotesField() {
+  const sl = S.slides[E.notes.__d];
+  if (sl) E.notes.textContent = sl.notes || '';
 }
 function setEditing(on) {
   const doc = docOf(E.cur); if (!doc || !S.loaded || S.mode !== 'stage') return;
@@ -899,8 +1545,40 @@ function setEditing(on) {
   if (on && E.notes.contentEditable !== 'plaintext-only') E.notes.contentEditable = 'true';
   E.notes.spellcheck = on;
   set({ editing: on });
+  postUndo();
 }
 function resetText() {
+  if (!countEdits()) return;
+  record('Reset Text', true);
+  resetTextNow();
+  toast('Text reset to the file', { kind: 'info', undo: true });
+}
+// Undo of Reset text: puts every block and note back to the snapshot's text.
+function restoreText(snapEdits, snapOrig) {
+  const docs = allDocs(), slides = S.slides.slice();
+  const all = {};
+  for (const src of [edits, snapEdits]) for (const d of Object.keys(src || {})) for (const k of Object.keys(src[d])) (all[d] || (all[d] = {}))[k] = true;
+  const base = Object.assign({}, clone(snapOrig || {}));
+  for (const d of Object.keys(orig)) base[d] = Object.assign({}, orig[d], base[d] || {});
+  for (const d of Object.keys(all)) {
+    for (const k of Object.keys(all[d])) {
+      const want = snapEdits && snapEdits[d] && snapEdits[d][k] ? snapEdits[d][k].h : (base[d] || {})[k];
+      if (typeof want !== 'string') continue;
+      if (k === 'notes') {
+        slides[+d] = Object.assign({}, slides[+d], { notes: want });
+        docs.forEach(doc => { const sec = secsOf(doc)[+d]; if (sec) sec.setAttribute('data-speaker-notes', want); });
+        continue;
+      }
+      const t = (snapEdits && snapEdits[d] && snapEdits[d][k] || edits[d] && edits[d][k] || {}).t;
+      for (const doc of docs) { const el = find(doc, +d, k); if (el && (!t || el.tagName === t)) { setHtml(el, want); if (el.__pe) el.__pe.base = want; } }
+    }
+    invalidateThumb(+d);
+  }
+  edits = clone(snapEdits || {}); orig = base; rememberEdits();
+  lastNotesFor = -1;
+  set({ edited: countEdits(), slides });
+}
+function resetTextNow() {
   const docs = allDocs(), slides = S.slides.slice();
   for (const d of Object.keys(edits)) {
     for (const k of Object.keys(edits[d])) {
@@ -915,7 +1593,8 @@ function resetText() {
     invalidateThumb(+d);
   }
   edits = {}; orig = {}; rememberEdits();
-  set({ edited: 0, notice: '', slides });
+  lastNotesFor = -1;
+  set({ edited: 0, slides });
 }
 
 /* ── Saving. Changes are written into the deck's own markup: a plain deck file, the slide
@@ -930,7 +1609,18 @@ const jsonInScript = v => JSON.stringify(v).replace(/<\//g, '<\\u002F').replace(
 function sourceParts(src) {
   if (typeof src !== 'string') return null;
   const m = TEMPLATE_RE.exec(src);
-  if (!m) return { kind: 'plain', inner: src, wrap: x => x };
+  if (!m) {
+    // A presenter bundle that sets the deck straight in a page script, not inside a template.
+    // Only when the page has no stage of its own, which is how loading treats it too.
+    const i = src.indexOf(EMBED_KEY), j = i >= 0 ? src.indexOf(';</script>', i) : -1;
+    if (i >= 0 && j > i && !/<deck-stage[\s>]/i.test(src.slice(0, i))) {
+      let emb = null; try { emb = JSON.parse(src.slice(i + EMBED_KEY.length, j)); } catch (e) {}
+      if (emb && typeof emb.html === 'string') {
+        return { kind: 'embedded', inner: emb.html, wrap: x => src.slice(0, i + EMBED_KEY.length) + jsonInScript(Object.assign({}, emb, { html: x })) + src.slice(j) };
+      }
+    }
+    return { kind: 'plain', inner: src, wrap: x => x };
+  }
   let tpl; try { tpl = JSON.parse(m[2]); } catch (e) { return null; }
   const rewrap = t => src.slice(0, m.index) + m[1] + jsonInScript(t) + m[3] + src.slice(m.index + m[0].length);
   const i = tpl.indexOf(EMBED_KEY), j = i >= 0 ? tpl.indexOf(';</script>', i) : -1;
@@ -963,29 +1653,48 @@ function buildSaved() {
   const p = sourceParts(html), doc = p && parseInner(p.inner);
   if (!doc || doc.slides.length !== S.order.length) return null;
   let applied = 0, missed = 0;
+  const missedKeys = [];
   for (const d of Object.keys(edits)) for (const k of Object.keys(edits[d])) {
     const e = edits[d][k], sec = doc.slides[+d];
-    if (!sec) { missed++; continue; }
+    if (!sec) { missed++; missedKeys.push([+d, k]); continue; }
     if (k === 'notes') { sec.setAttribute('data-speaker-notes', e.h); applied++; continue; }
     const el = locateEdit(sec, k, e, (orig[d] || {})[k]);
-    if (el) { el.innerHTML = e.h; applied++; } else missed++;
+    if (el) { el.innerHTML = e.h; applied++; } else { missed++; missedKeys.push([+d, k]); }
   }
   doc.slides.forEach((s, d) => { if (S.hidden[d]) s.setAttribute('data-deck-skip', ''); else s.removeAttribute('data-deck-skip'); });
+  // Notes kept as a #speaker-notes JSON list are matched to slides by position, so the list is
+  // put in the new running order too (with any edited notes in place).
+  const tag = doc.doc.getElementById('speaker-notes');
+  if (tag) {
+    let arr = null; try { arr = JSON.parse(tag.textContent || 'null'); } catch (e) {}
+    if (Array.isArray(arr) && arr.length === doc.slides.length) {
+      const arr2 = S.order.map(d => arr[d]);
+      for (const d of Object.keys(edits)) if (edits[d].notes) { const p2 = S.order.indexOf(+d); if (p2 >= 0) arr2[p2] = edits[d].notes.h; }
+      tag.textContent = JSON.stringify(arr2).replace(/<\//g, '<\\/');
+    }
+  }
   const slots = doc.slides.map(s => { const c = doc.doc.createComment(''); s.replaceWith(c); return c; });
   slots.forEach((c, k) => c.replaceWith(doc.slides[S.order[k]]));
   const doctype = /^\s*<!doctype/i.test(p.inner) ? '<!DOCTYPE html>\n' : '';
-  return { out: p.wrap(doctype + doc.doc.documentElement.outerHTML), applied, missed, kind: p.kind };
+  return { out: p.wrap(doctype + doc.doc.documentElement.outerHTML), applied, missed, missedKeys, kind: p.kind };
 }
 function hasChanges() {
   return S.loaded && S.mode === 'stage' && (S.order.some((v, k) => v !== k) || S.edited > 0 || hiddenChanged(S.hidden));
 }
 // mode 'save' writes into the deck's own file (the Mac app keeps a backup of the old one);
 // 'copy' writes a new file next to it.
+let lastSave = null;
 function saveDeck(mode) {
   if (!S.loaded || S.mode !== 'stage') return;
   if (S.editing) commitAll();
+  // A habitual ⌘S with nothing changed does nothing: no rewrite, no backup, no reload mid-talk.
+  if (mode === 'save' && !hasChanges()) { toast('No changes to save', { kind: 'ok', ms: 2000 }); return; }
   const r = S.canSave && buildSaved();
-  if (!r) { note('This deck’s slides could not be matched in its file, so it cannot be saved from here. Your changes are kept on this computer.'); return; }
+  if (!r) {
+    toast('This deck can’t be saved from here', { kind: 'warn', sub: 'Its slides couldn’t be matched in its file. Your changes are kept in Presenter for this deck.' });
+    return;
+  }
+  lastSave = { r, order: S.order.slice(), mode };
   const base = (deck.outer ? deck.outer.name : S.fileName).replace(/\.html?$/i, '');
   if (isNative) { post({ cmd: mode === 'copy' ? 'saveCopy' : 'save', name: base + ' (edited).html', html: r.out, missed: r.missed }); return; }
   const name = base + ' (edited).html';
@@ -993,18 +1702,33 @@ function saveDeck(mode) {
   const a = document.createElement('a'); a.href = url; a.download = name; a.style.display = 'none';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 20000);
-  note('Downloaded "' + name + '"' + (r.missed ? ' · ' + r.missed + ' edit' + (r.missed > 1 ? 's' : '') + ' could not be placed' : '') + '.');
+  toast('Downloaded “' + name + '”', { kind: r.missed ? 'warn' : 'ok', sub: r.missed ? plural(r.missed, 'edit') + ' could not be placed' : '' });
 }
-let pendingNotice = '';
 // Called by the Mac app after a save. Saved in place: the file now holds the changes, so the
-// remembered ones are dropped and the app reloads the deck from disk.
+// remembered ones are dropped and the deck is reloaded from disk, at the same slide, with the
+// same timer and black screen.
 function saved(o) {
   if (!o) return;
-  const missed = o.missed ? ' ' + o.missed + ' edit' + (o.missed > 1 ? 's' : '') + ' could not be placed and are still kept here.' : '';
+  const missed = o.missed ? plural(o.missed, 'edit') + ' could not be placed and ' + (o.missed > 1 ? 'are' : 'is') + ' still kept here' : '';
   if (o.inPlace) {
-    if (!o.missed && keys) { store.remove(keys.order); store.remove(keys.hidden); store.remove(keys.edits); }
-    pendingNotice = 'Saved to “' + o.name + '”. The previous version is in Backups.' + missed;
-  } else note('Saved a copy as “' + o.name + '”.' + missed);
+    if (keys) {
+      store.remove(keys.order); store.remove(keys.hidden); store.remove(keys.edits);
+      // Edits that could not be placed are kept, re-keyed to their slide's place in the saved file.
+      if (o.missed && lastSave && lastSave.r.missedKeys && lastSave.r.missedKeys.length) {
+        const ord = lastSave.order, ne = {};
+        for (const [d, k] of lastSave.r.missedKeys) {
+          const p = ord.indexOf(d); if (p < 0 || !edits[d] || !edits[d][k]) continue;
+          (ne[p] || (ne[p] = {}))[k] = edits[d][k];
+        }
+        const nsig = ord.length + '|' + ord.map((d, p) => (S.slides[d] || {}).auto ? 'Slide ' + (p + 1) : (S.slides[d] || {}).label).join('␟');
+        if (Object.keys(ne).length) store.set(keys.edits, JSON.stringify({ sig: nsig, edits: ne }));
+      }
+    }
+    if (deck) resumeNext = { id: deck.id, at: Date.now(), pos: S.i, sameFile: true, scroll: E.strip.scrollLeft, audience: false };
+    toast('Saved to “' + o.name + '”', { kind: o.missed ? 'warn' : 'ok', sub: missed || 'Previous version is in Backups' });
+    postDirty(false);
+  } else toast('Saved a copy as “' + o.name + '”', { kind: o.missed ? 'warn' : 'ok', sub: missed });
+  lastSave = null;
 }
 
 /* ── Thumbnails ─────────────────────────────────────────────────────────────────────────────
@@ -1110,7 +1834,8 @@ function thumbNode(d) {
   const liveVideo = src.querySelectorAll('video'), liveFrame = src.querySelectorAll('iframe,object,embed');
   s.querySelectorAll('video').forEach((v, k) => {
     const poster = v.getAttribute('poster'), fit = v.style.objectFit === 'contain' ? 'contain' : 'cover';
-    v.replaceWith(standIn(v, poster ? '#000 url("' + absUrl(poster, base) + '") center / ' + fit + ' no-repeat' : '#1C1C21', liveVideo[k]));
+    // A video with no poster shows a play glyph, so its thumbnail does not look broken.
+    v.replaceWith(standIn(v, poster ? '#000 url("' + absUrl(poster, base) + '") center / ' + fit + ' no-repeat' : PLAY_GLYPH + ' center / auto 22% no-repeat, #1C1C21', liveVideo[k]));
   });
   s.querySelectorAll('iframe,object,embed').forEach((n, k) => n.replaceWith(standIn(n, '#1C1C21', liveFrame[k])));
   s.querySelectorAll('script,audio,noscript').forEach(n => n.remove());
@@ -1149,131 +1874,540 @@ function fillThumb(box, d) {
   else { const st = document.createElement('style'); st.textContent = thumbCSS; sr.appendChild(st); }
   thumbLinks.forEach(h => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = h; sr.appendChild(l); });
   const node = thumbNode(d); if (!node) return;
-  node.style.transform = 'scale(' + (THUMB_W / dw) + ')';
+  node.style.transform = 'scale(' + ((shownThumbW || thumbWidth()) / dw) + ')';
   sr.appendChild(node);
   const sec = node.querySelector('section');
   if (sec && getComputedStyle(sec).display === 'none') sec.style.setProperty('display', 'block', 'important');
 }
 
-function makeThumb(k) {
+/* ── Thumbnail strip ────────────────────────────────────────────────────────────────────────
+   Thumbnails are keyed by the slide's place in the file, so a reorder moves the existing nodes
+   (and their shadow roots) instead of refilling them. Any change of order glides into place
+   (FLIP), whichever way it was made. */
+const thumbEls = new Map();
+let lastOrderSig = '', drag = null, swallowClick = false, justMoved = -1, settleD = -1, refocusD = -1;
+const PLAY_GLYPH = 'url("data:image/svg+xml,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="rgba(255,255,255,.14)"/>' +
+  '<path d="M9.5 7.3v9.4l7.3-4.7z" fill="rgba(255,255,255,.6)"/></svg>') + '")';
+
+function makeThumb(d) {
   const n = document.createElement('div');
-  n.className = 'thumb'; n.draggable = true;
-  n.innerHTML = '<div class="t-mark"></div><span class="t-tag">HIDDEN</span><div class="t-box"></div><span class="t-cap"><span class="t-num"></span>&nbsp; <span class="t-label"></span></span>';
-  n.addEventListener('click', () => go(k));
-  n.addEventListener('dragstart', e => {
-    dragFrom = k;
-    try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(k)); } catch (err) {}
-    setTimeout(() => { if (dragFrom === k) set({ dragFrom: k }); }, 0);
-  });
-  n.addEventListener('dragover', e => {
-    if (dragFrom < 0) return;
-    e.preventDefault();
-    try { e.dataTransfer.dropEffect = 'move'; } catch (err) {}
-    if (S.dragOver !== k) set({ dragOver: k });
-  });
-  n.addEventListener('drop', e => {
-    if (dragFrom < 0) return;
-    e.preventDefault(); e.stopPropagation();
-    const f = dragFrom; endDrag(); move(f, k);
-  });
-  n.addEventListener('dragend', endDrag);
+  n.className = 'thumb'; n.dataset.d = d; n.tabIndex = -1;
+  n.setAttribute('role', 'option');
+  n.title = 'Click to show · drag to reorder · right-click for more';
+  n.innerHTML = '<span class="t-caret"></span><span class="t-tag">' + svgUse('i-eye-slash') + '</span><span class="t-grip">' + svgUse('i-grip') +
+    '</span><div class="t-box"></div><span class="t-cap"><span class="t-num"></span><span class="t-label"></span></span>';
+  n.addEventListener('click', () => { if (!swallowClick) go(+n.dataset.pos); });
+  n.addEventListener('pointerdown', e => thumbDown(e, n));
+  n.addEventListener('contextmenu', e => { e.preventDefault(); if (!drag) openThumbMenu(+n.dataset.pos, e.clientX, e.clientY); });
+  n.addEventListener('keydown', e => thumbKey(e, n));
+  n.addEventListener('focus', () => { [...E.strip.children].forEach(m => { m.tabIndex = m === n ? 0 : -1; }); });
   return n;
 }
 
 function renderStrip() {
   const o = S.order, h = S.hidden;
-  const sigNow = [S.mode, o.join(','), Object.keys(h).filter(k => h[k]).join(','), S.i, S.dragFrom, S.dragOver, S.slides.length].join('|');
+  const sigNow = [S.mode, o.join(','), Object.keys(h).filter(k => h[k]).join(','), S.i, S.slides.length, S.slides.map(x => x.label).join('␟').length].join('|');
   if (sigNow === stripSig) return;
   stripSig = sigNow;
   const strip = E.strip;
-  if (S.mode !== 'stage') { strip.textContent = ''; return; }
-  while (strip.children.length > o.length) strip.lastChild.remove();
-  while (strip.children.length < o.length) strip.appendChild(makeThumb(strip.children.length));
+  if (S.mode !== 'stage') { strip.textContent = ''; thumbEls.clear(); lastOrderSig = ''; return; }
+  const orderSig = o.join(','), reflow = !!lastOrderSig && orderSig !== lastOrderSig;
+  // FIRST: where each thumbnail is on screen now, drag offsets included.
+  let before = null;
+  if (reflow && !reduced()) {
+    before = new Map();
+    for (const [d, n] of thumbEls) { const r = n.getBoundingClientRect(); before.set(d, r.left + r.width / 2); }
+  }
+  if (reflow) for (const n of thumbEls.values()) { n.style.transition = 'none'; n.style.transform = ''; n.classList.remove('caret-l', 'caret-r'); }
+  if (settleD >= 0) { const n = thumbEls.get(settleD); if (n) n.classList.remove('is-lifted'); }
+  const keep = new Set(o);
+  for (const [d, n] of thumbEls) if (!keep.has(d)) { n.remove(); thumbEls.delete(d); }
+  const vis = o.filter(d => !h[d]).length;
   let vn = 0;
   o.forEach((d, k) => {
-    const n = strip.children[k], sl = S.slides[d] || {}, hid = !!h[d];
-    const target = S.dragFrom >= 0 && S.dragOver === k && S.dragFrom !== k;
-    n.classList.toggle('is-current', k === S.i);
+    let n = thumbEls.get(d);
+    if (!n) { n = makeThumb(d); thumbEls.set(d, n); }
+    if (strip.children[k] !== n) strip.insertBefore(n, strip.children[k] || null);
+    const sl = S.slides[d] || {}, hid = !!h[d], cur = k === S.i;
+    n.dataset.pos = k;
+    n.classList.toggle('is-current', cur);
     n.classList.toggle('is-hidden', hid);
-    n.classList.toggle('is-dragging', S.dragFrom === k);
-    text(n.querySelector('.t-num'), hid ? '–' : String(++vn));
+    if (cur && !strip.contains(document.activeElement)) n.tabIndex = 0;
+    else if (!cur && n !== document.activeElement) n.tabIndex = -1;
+    n.setAttribute('aria-selected', cur ? 'true' : 'false');
+    if (cur) n.setAttribute('aria-current', 'true'); else n.removeAttribute('aria-current');
+    const num = hid ? '' : String(++vn);
+    text(n.querySelector('.t-num'), hid ? '–' : num);
     text(n.querySelector('.t-label'), sl.label || '');
-    n.querySelector('.t-mark').className = 't-mark' + (target ? ' on' : '') + (S.dragFrom > k ? ' left' : ' right');
+    n.setAttribute('aria-label', (hid ? 'Hidden' : num + ' of ' + vis) + ', ' + (sl.label || 'slide'));
     const box = n.querySelector('.t-box'), want = d + ':' + (thumbVer[d] || 0);
     if (box.__want !== want) { box.__want = want; fillThumb(box, d); }
   });
+  if (before) {
+    // LAST, INVERT, PLAY.
+    strip.offsetWidth;
+    const moving = [];
+    for (const [d, n] of thumbEls) {
+      const b = before.get(d); if (b === undefined) continue;
+      const r = n.getBoundingClientRect(), dx = Math.round(b - (r.left + r.width / 2)), settle = d === settleD;
+      if (!dx && !settle) { n.style.transition = ''; continue; }
+      n.style.transform = settle ? 'translate3d(' + dx + 'px,-6px,0) scale(1.04)' : 'translate3d(' + dx + 'px,0,0)';
+      moving.push([n, settle]);
+    }
+    strip.offsetWidth;
+    for (const [n, settle] of moving) {
+      n.style.transition = settle ? 'transform 320ms ' + EASE_SPRING : 'transform 280ms ' + EASE_OUT;
+      n.style.transform = '';
+      if (settle) n.classList.add('is-settling');
+      setTimeout(() => { if (!drag || drag.n !== n) { n.style.transition = ''; n.classList.remove('is-settling'); } }, settle ? 340 : 300);
+    }
+  } else if (reflow) for (const n of thumbEls.values()) n.style.transition = '';
+  if (settleD >= 0) { const n = thumbEls.get(settleD); if (n) { n.classList.remove('is-lifted'); if (!before) n.style.transform = ''; } settleD = -1; }
+  lastOrderSig = orderSig;
+  if (justMoved >= 0) {
+    const n = thumbEls.get(justMoved); justMoved = -1;
+    if (n) {
+      n.classList.add('just-moved'); setTimeout(() => n.classList.remove('just-moved'), 600);
+      const l = n.offsetLeft - strip.scrollLeft;
+      if (l < 0 || l + n.offsetWidth > strip.clientWidth) reveal(+n.dataset.pos);
+    }
+  } else if (reflow) reveal(S.i);
+  if (refocusD >= 0) { const n = thumbEls.get(refocusD); refocusD = -1; if (n) n.focus({ preventScroll: true }); }
+  updateStripFades();
+}
+function focusThumb(pos) {
+  const n = E.strip.children[clamp(pos, 0, E.strip.children.length - 1)];
+  if (n) { n.focus({ preventScroll: true }); const l = n.offsetLeft - E.strip.scrollLeft; if (l < 0 || l + n.offsetWidth > E.strip.clientWidth) n.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
+}
+// Keys on a focused thumbnail act on that slide; plain arrows, Space and Page keys still step the
+// deck, so a clicker keeps working wherever focus is.
+function thumbKey(e, n) {
+  const pos = +n.dataset.pos, k = e.key;
+  if (e.metaKey || e.ctrlKey) return;
+  const stop = () => { e.preventDefault(); e.stopPropagation(); };
+  if (k === 'Enter') { stop(); go(pos); return; }
+  if ((k === 'ArrowLeft' || k === 'ArrowRight') && (e.altKey || e.shiftKey)) {
+    stop();
+    const dir = k === 'ArrowRight' ? 1 : -1;
+    if (e.shiftKey) { refocusD = +n.dataset.d; moveAt(pos, pos + dir); }
+    else focusThumb(pos + dir);
+    return;
+  }
+  if ((k === 'h' || k === 'H') && !e.altKey) { stop(); toggleHidden(pos); return; }
+  if (k === 'ContextMenu' || (e.shiftKey && k === 'F10')) { stop(); const r = n.getBoundingClientRect(); openThumbMenu(pos, r.left + 16, r.top + 16, true); }
+}
+
+/* Dragging a thumbnail: it lifts after a few pixels of travel, follows the pointer 1:1, the
+   others part to make room, and on release it settles into its new place. A plain click still
+   shows the slide. */
+function thumbDown(e, n) {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || S.mode !== 'stage' || drag) return;
+  drag = { n, d: +n.dataset.d, pos: +n.dataset.pos, x0: e.clientX, y0: e.clientY, px: e.clientX, id: e.pointerId,
+    lifted: false, t: +n.dataset.pos, s0: E.strip.scrollLeft, raf: 0 };
+  window.addEventListener('pointermove', dragMove, true);
+  window.addEventListener('pointerup', dragUp, true);
+  window.addEventListener('pointercancel', dragCancelEv, true);
+}
+function dragMove(e) {
+  const g = drag; if (!g || e.pointerId !== g.id) return;
+  g.px = e.clientX;
+  if (!g.lifted) { if (Math.abs(e.clientX - g.x0) < 4) return; lift(); }
+  e.preventDefault();
+  updateDrag();
+}
+function lift() {
+  const g = drag;
+  g.lifted = true; swallowClick = true;
+  try { g.n.setPointerCapture(g.id); } catch (err) {}
+  g.nodes = [...E.strip.children];
+  g.W = g.n.offsetWidth + THUMB_GAP;
+  g.n.style.transition = 'none';
+  g.n.classList.add('is-lifted');
+  document.documentElement.classList.add('is-reordering');
+  closeThumbMenu();
+  g.raf = requestAnimationFrame(autoTick);
+}
+function updateDrag() {
+  const g = drag; if (!g || !g.lifted) return;
+  const dx = g.px - g.x0 + (E.strip.scrollLeft - g.s0), n = g.nodes.length;
+  const t = clamp(g.pos + Math.round(dx / g.W), 0, n - 1);
+  g.n.style.transform = reduced() ? 'translate3d(' + dx + 'px,0,0)' : 'translate3d(' + dx + 'px,-6px,0) scale(1.04)';
+  if (t === g.t && g.parted) return;
+  g.t = t; g.parted = true;
+  g.nodes.forEach((m, k) => {
+    if (m === g.n) return;
+    const shift = (k > g.pos && k <= t) ? -g.W : (k < g.pos && k >= t) ? g.W : 0;
+    m.style.transform = shift ? 'translate3d(' + shift + 'px,0,0)' : '';
+    // With reduced motion the others jump, so a bar shows where the slide will land.
+    m.classList.toggle('caret-l', reduced() && t !== g.pos && k === (t > g.pos ? t + 1 : t) && t < g.pos);
+    m.classList.toggle('caret-r', reduced() && t !== g.pos && k === t && t > g.pos);
+  });
+}
+// Near either end of the strip it scrolls, faster the closer the pointer is to the edge.
+function autoTick() {
+  const g = drag; if (!g || !g.lifted) return;
+  const r = E.strip.getBoundingClientRect(), zone = 64;
+  let v = 0;
+  if (g.px < r.left + zone) v = -Math.round(16 * Math.min(1, (r.left + zone - g.px) / zone));
+  else if (g.px > r.right - zone) v = Math.round(16 * Math.min(1, (g.px - (r.right - zone)) / zone));
+  if (v) { const was = E.strip.scrollLeft; E.strip.scrollLeft = was + v; if (E.strip.scrollLeft !== was) updateDrag(); }
+  g.raf = requestAnimationFrame(autoTick);
+}
+function endGesture() {
+  window.removeEventListener('pointermove', dragMove, true);
+  window.removeEventListener('pointerup', dragUp, true);
+  window.removeEventListener('pointercancel', dragCancelEv, true);
+  const g = drag; drag = null;
+  if (g && g.raf) cancelAnimationFrame(g.raf);
+  document.documentElement.classList.remove('is-reordering');
+  if (g && g.nodes) g.nodes.forEach(m => m.classList.remove('caret-l', 'caret-r'));
+  setTimeout(() => { swallowClick = false; }, 0);
+  return g;
+}
+function dragUp(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const g = endGesture();
+  if (!g.lifted) return;
+  e.preventDefault();
+  if (g.t !== g.pos) { settleD = g.d; moveAt(g.pos, g.t, 'drag'); }
+  else springBack(g);
+}
+function springBack(g) {
+  g.nodes.forEach(m => {
+    if (m === g.n || !m.style.transform) return;
+    m.style.transition = 'transform 240ms ' + EASE_OUT; m.style.transform = '';
+    setTimeout(() => { m.style.transition = ''; }, 260);
+  });
+  const n = g.n;
+  n.classList.remove('is-lifted'); n.classList.add('is-settling');
+  n.style.transition = 'transform 320ms ' + EASE_SPRING;
+  n.style.transform = '';
+  setTimeout(() => { n.style.transition = ''; n.classList.remove('is-settling'); }, 340);
+}
+function cancelDrag() { const g = endGesture(); if (g && g.lifted) springBack(g); }
+function dragCancelEv(e) { if (drag && e.pointerId === drag.id) cancelDrag(); }
+
+/* Right-click on a thumbnail: act on that slide without showing it to the audience. */
+function thumbMenuOpen() { return !E.thumbMenu.hidden && !E.thumbMenu.__leave; }
+function openThumbMenu(pos, x, y, byKey) {
+  const d = S.order[pos]; if (d === undefined || S.mode !== 'stage') return;
+  const hid = !!S.hidden[d], n = S.order.length, m = E.thumbMenu;
+  m.textContent = '';
+  const title = document.createElement('span'); title.className = 'menu-title ellipsis'; title.style.maxWidth = '240px';
+  title.textContent = (S.slides[d] || {}).label || 'Slide'; m.appendChild(title);
+  const items = [
+    ['Show this slide', () => go(pos), pos === S.i, 'i-display'],
+    null,
+    [hid ? 'Unhide slide' : 'Hide slide', () => toggleHidden(pos), false, hid ? 'i-eye' : 'i-eye-slash'],
+    null,
+    ['Move to start', () => moveAt(pos, 0), pos === 0],
+    ['Move earlier', () => moveAt(pos, pos - 1), pos === 0, 'i-arrow-l'],
+    ['Move later', () => moveAt(pos, pos + 1), pos === n - 1, 'i-arrow-r'],
+    ['Move to end', () => moveAt(pos, n - 1), pos === n - 1]
+  ];
+  items.forEach(it => {
+    if (!it) { const s = document.createElement('div'); s.className = 'menu-sep'; m.appendChild(s); return; }
+    const b = document.createElement('button');
+    b.className = 'menu-item' + (it[3] ? ' has-ico' : ''); b.setAttribute('role', 'menuitem'); b.disabled = !!it[2];
+    b.innerHTML = svgUse(it[3] || 'i-check') + '<span></span>'; b.lastChild.textContent = it[0];
+    b.addEventListener('click', () => { closeThumbMenu(); it[1](); });
+    m.appendChild(b);
+  });
+  setShown(m, true);
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
+  m.style.transformOrigin = (x > innerWidth - w - 8 ? 'right' : 'left') + ' ' + (y > innerHeight - h - 8 ? 'bottom' : 'top');
+  if (byKey) { const f = m.querySelector('.menu-item:not(:disabled)'); if (f) f.focus(); }
+}
+function closeThumbMenu() { if (E.thumbMenu && !E.thumbMenu.hidden) setShown(E.thumbMenu, false); }
+// ↑ / ↓ move between items of any open menu.
+function menuKeys(e) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const items = [...e.currentTarget.querySelectorAll('.menu-item:not(:disabled)')].filter(b => b.offsetParent);
+  if (!items.length) return;
+  e.preventDefault(); e.stopPropagation();
+  const at = items.indexOf(document.activeElement);
+  items[at < 0 ? 0 : clamp(at + (e.key === 'ArrowDown' ? 1 : -1), 0, items.length - 1)].focus();
+}
+
+/* ── Toasts: one at a time, above the strip (or the window bottom in mirror mode). ──────── */
+function toast(msg, o) {
+  o = o || {};
+  const kind = o.kind || 'info';
+  [...E.toasts.children].forEach(c => { clearTimeout(c.__t); c.remove(); });
+  const el = document.createElement('div');
+  el.className = 'toast'; el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  el.innerHTML = svgUse(kind === 'ok' ? 'i-ok' : kind === 'info' ? 'i-info' : 'i-warn', 'toast-ico ' + kind) + '<span class="toast-msg"><span></span></span>';
+  const m = el.querySelector('.toast-msg');
+  m.firstChild.textContent = msg;
+  if (o.sub) { const s = document.createElement('span'); s.className = 'toast-sub'; s.textContent = ' · ' + o.sub; m.appendChild(s); }
+  const action = o.undo ? { label: 'Undo', fn: undo } : o.action;
+  if (action) {
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = action.label;
+    b.addEventListener('click', () => { dismissToast(el, true); action.fn(); });
+    el.appendChild(b);
+  }
+  const ms = o.ms || (kind === 'ok' ? 3500 : kind === 'error' ? 0 : 6000);
+  if (!ms || kind === 'error') {
+    const x = document.createElement('button'); x.className = 'btn btn-ghost btn-icon'; x.setAttribute('aria-label', 'Dismiss');
+    x.innerHTML = svgUse('i-xmark'); x.addEventListener('click', () => dismissToast(el));
+    el.appendChild(x);
+  }
+  const arm = t => { clearTimeout(el.__t); if (ms) el.__t = setTimeout(() => dismissToast(el), t); };
+  el.addEventListener('mouseenter', () => clearTimeout(el.__t));
+  el.addEventListener('mouseleave', () => arm(2000));
+  E.toasts.appendChild(el);
+  arm(ms);
+  return el;
+}
+function dismissToast(el, now) {
+  if (el.__gone) return; el.__gone = true; clearTimeout(el.__t);
+  if (now || reduced()) { el.remove(); return; }
+  el.classList.add('is-leaving'); setTimeout(() => el.remove(), 170);
+}
+
+/* ── A small confirmation sheet. The safe choice is the default. ──────────────────────────── */
+let confirmCb = null, confirmReturn = null;
+function confirmSheet(o) {
+  confirmCb = o.onOk; confirmReturn = document.activeElement;
+  E.confirmTitle.textContent = o.title; E.confirmBody.textContent = o.body || '';
+  E.confirmOk.textContent = o.ok; E.confirmCancel.textContent = o.cancel || 'Cancel';
+  set({ confirm: true });
+  requestAnimationFrame(() => E.confirmCancel.focus());
+}
+function closeConfirm(ok) {
+  const cb = confirmCb; confirmCb = null;
+  set({ confirm: false });
+  try { if (confirmReturn && confirmReturn.focus && confirmReturn !== document.body) confirmReturn.focus({ preventScroll: true }); else E.confirmCancel.blur(); } catch (e) {}
+  if (ok && cb) cb();
+}
+
+/* ── Talking to the app ───────────────────────────────────────────────────────────────────── */
+let lastDirty = null, liveT = 0, liveLast = 0;
+// The window's edited dot.
+function postDirty(v) { if (v === lastDirty) return; lastDirty = v; post({ cmd: 'dirty', value: v }); }
+// Where the talk is, so the app can put it back after a web-content crash (kept in memory only).
+function postLive(now) {
+  if (!isNative || !S.loaded) return;
+  const send = () => {
+    liveLast = Date.now(); liveT = 0;
+    post({ cmd: 'live', deckIndex: S.order[S.i], pos: S.i, elapsed: timerNow(), running: S.running, audience: audienceOpen(), black: S.black });
+  };
+  if (now || Date.now() - liveLast > 2000) { clearTimeout(liveT); send(); }
+  else if (!liveT) liveT = setTimeout(send, 2000 - (Date.now() - liveLast));
+}
+
+/* ── Notes panel extras ──────────────────────────────────────────────────────────────────── */
+// Notes longer than the panel end on a whole line, with the More pill in a strip of its own
+// below them, never over half a line of text. Lines are 1.5 × the text size (presenter.css).
+const NOTES_PAD = 18, MORE_STRIP = 40;
+const notesLine = () => (parseFloat(getComputedStyle(E.notes).fontSize) || S.notesSize) * 1.5;
+function updateNotesMore() {
+  const n = E.notes, w = E.notesWrap, H = w.clientHeight;
+  if (!H) return;
+  const lh = notesLine(), snapped = w.classList.contains('is-snap');
+  // The text's own height: the bottom padding is dropped while snapped.
+  const textH = n.scrollHeight - NOTES_PAD - (snapped ? 0 : NOTES_PAD);
+  const over = !n.classList.contains('is-empty') && textH + 2 * NOTES_PAD > H + 1;
+  const lines = over ? Math.floor((H - NOTES_PAD - MORE_STRIP) / lh) : 0;
+  const snap = lines >= 1;
+  if (snap) {
+    const h = NOTES_PAD + lines * lh;
+    if (n.style.height !== h + 'px') n.style.height = h + 'px';
+    E.notesMore.style.bottom = Math.max(4, Math.round((H - h - 24) / 2)) + 'px';
+  } else if (n.style.height) { n.style.height = ''; E.notesMore.style.bottom = ''; }
+  w.classList.toggle('is-snap', snap);
+  const more = over && n.scrollHeight - n.scrollTop - n.clientHeight > 4;
+  w.classList.toggle('is-more', more);
+  E.notesMore.hidden = !more;
+  n.classList.toggle('is-scrolled', over && n.scrollTop > 1);
+}
+function hiddenDiff(h) {
+  const fh = new Set(fileHidden); let added = 0, removed = 0;
+  for (const k of Object.keys(h)) if (h[k] && !fh.has(+k)) added++;
+  for (const k of fileHidden) if (!h[k]) removed++;
+  const n = added + removed;
+  return { n, text: !removed ? plural(added, 'slide') + ' hidden' : !added ? plural(removed, 'slide') + ' shown' : plural(n, 'visibility change') };
 }
 
 /* ── Rendering ──────────────────────────────────────────────────────────────────────────── */
+let lastNotesFor = -1, timeSaid = '';
 function render() {
   const s = S, o = s.order, h = s.hidden, total = o.length, here = o[s.i], cur = s.slides[here] || {};
-  const mirror = s.mode === 'mirror';
+  const mirror = s.mode === 'mirror', stage = s.loaded && !mirror;
   const reordered = o.some((v, k) => v !== k), edited = s.edited > 0;
   const vis = o.filter(d => !h[d]), at = vis.indexOf(here), hereHidden = total > 0 && !!h[here];
-  const hidChanged = s.loaded && !mirror && hiddenChanged(h);
+  const hid = stage ? hiddenDiff(h) : { n: 0, text: '' };
   const name = (deck && deck.title) || (s.fileName ? s.fileName.replace(/\.html?$/i, '') : '');
 
-  E.app.classList.toggle('is-loaded', s.loaded);
+  E.app.classList.toggle('is-native', isNative);
+  E.app.classList.toggle('is-loaded', s.loaded || s.reloading);
   E.app.classList.toggle('is-mirror', mirror);
   E.app.classList.toggle('is-editing', s.editing);
   text(E.deckName, name || 'No deck loaded');
+  E.deckName.title = name;
   text(E.clock, s.now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-  text(E.timer, pad(Math.floor(s.elapsed / 60)) + ':' + pad(s.elapsed % 60));
-  text(E.btnTimer, s.running ? 'Pause' : (s.elapsed ? 'Resume' : 'Start'));
-  const left = s.target * 60 - s.elapsed;
-  E.remain.hidden = !s.target;
-  text(E.remain, left >= 0 ? pad(Math.floor(left / 60)) + ':' + pad(left % 60) + ' left' : '+' + pad(Math.floor(-left / 60)) + ':' + pad(-left % 60) + ' over');
-  E.remain.classList.toggle('is-warn', !!s.target && left >= 0 && left <= 120);
-  E.remain.classList.toggle('is-over', !!s.target && left < 0);
-  text(E.btnTarget, s.target ? s.target + ' min' : 'Length');
-  renderTargetMenu();
-  E.targetMenu.hidden = !s.targetMenu;
-  [...E.targetMenu.querySelectorAll('.menu-item')].forEach(b => b.classList.toggle('is-on', +b.dataset.min === s.target));
-  E.btnPointer.classList.toggle('is-on', s.pointer);
-  E.btnSwitch.hidden = !(s.loaded && s.folder && s.folder.items && s.folder.items.length > 1);
-  E.jump.hidden = !s.jump;
-  text(E.jump, 'Go to slide ' + s.jump + ' · Return');
-  text(E.pos, !s.loaded ? '–' : mirror ? 'Mirror mode' : total ? (hereHidden ? 'Hidden slide' : (at + 1) + ' / ' + vis.length) : '–');
-  text(E.btnAudience, s.audience ? 'Audience window open' : 'Open audience window');
-  E.btnAudienceClose.hidden = !s.audience;
-  E.blackPill.hidden = !s.black;
 
-  text(E.curLabel, mirror ? '' : (hereHidden ? 'Hidden · ' : '') + (cur.label || ''));
-  // While notes are being typed, the panel is left alone.
-  if (!(s.editing && document.activeElement === E.notes)) {
-    text(E.notes, mirror ? MIRROR_NOTE : (cur.notes || (s.loaded && !s.editing ? 'No notes for this slide.' : '')));
+  // Timer. With a talk length set, the time left is the big number.
+  const el = s.elapsed, counting = s.target > 0, left = s.target * 60 - el;
+  text(E.timer, counting ? (left >= 0 ? mmss(left) : '+' + mmss(-left)) : mmss(el));
+  E.timerSub.hidden = !counting; text(E.timerSub, left >= 0 ? 'left' : 'over');
+  E.remain.hidden = !counting; text(E.remain, mmss(el) + ' elapsed');
+  const warn = counting && left >= 0 && left <= Math.max(120, s.target * 6);
+  E.timerBox.classList.toggle('is-warn', warn);
+  E.timerBox.classList.toggle('is-over', counting && left < 0);
+  E.timerBar.hidden = !counting;
+  if (counting) E.timerBar.firstChild.style.width = (Math.min(1, el / (s.target * 60)) * 100).toFixed(2) + '%';
+  const said = counting && s.running ? (left === 120 ? '2' : left === 0 ? '0' : '') : '';
+  if (said && said !== timeSaid) say(said === '2' ? 'Two minutes left' : 'Time is up');
+  timeSaid = said || (counting && left > 120 ? '' : timeSaid);
+  const tUse = E.btnTimer.querySelector('use'), tIco = s.running ? '#i-pause' : '#i-play';
+  if (tUse.getAttribute('href') !== tIco) tUse.setAttribute('href', tIco);
+  const tLabel = s.running ? 'Pause timer' : el ? 'Resume timer' : 'Start timer';
+  if (E.btnTimer.getAttribute('aria-label') !== tLabel) { E.btnTimer.setAttribute('aria-label', tLabel); E.btnTimer.title = tLabel + ' (⌥⌘T)'; }
+  E.btnTimerReset.hidden = !el;
+  E.timer.title = counting ? mmss(el) + ' elapsed of ' + s.target + ' min' : 'Elapsed';
+  text(E.targetLabel, s.target ? s.target + ' min' : 'Length');
+  renderTargetMenu();
+  setShown(E.targetMenu, s.targetMenu);
+  E.btnTarget.setAttribute('aria-expanded', s.targetMenu ? 'true' : 'false');
+  [...E.targetMenu.querySelectorAll('.menu-item')].forEach(b => {
+    const onIt = +b.dataset.min === s.target; b.classList.toggle('is-on', onIt); b.setAttribute('aria-checked', onIt ? 'true' : 'false');
+  });
+
+  // Previous and Next dim at either end of the visible slides. With the audience screen black
+  // they stay live: the first press brings the screen back.
+  const noPrev = !s.loaded || (stage && !s.black && stepFrom(s.i, -1) < 0);
+  const noNext = !s.loaded || (stage && !s.black && stepFrom(s.i, 1) < 0);
+  E.btnPrev.setAttribute('aria-disabled', noPrev ? 'true' : 'false');
+  E.btnNext.setAttribute('aria-disabled', noNext ? 'true' : 'false');
+
+  E.btnPointer.classList.toggle('is-on', s.pointer);
+  E.btnPointer.setAttribute('aria-pressed', s.pointer ? 'true' : 'false');
+  E.btnSwitch.hidden = !(s.loaded && s.folder && s.folder.items && s.folder.items.length > 1);
+  setShown(E.jump, !!s.jump);
+  if (s.jump && E.jump.__v !== s.jump) { E.jump.__v = s.jump; E.jump.innerHTML = 'Go to slide <b></b> <span class="dim">· Return</span>'; E.jump.querySelector('b').textContent = s.jump; }
+
+  // Position: "Slide 3 of 49".
+  E.pos.classList.toggle('is-hidden-slide', stage && hereHidden);
+  E.pos.classList.toggle('is-mirror', s.loaded && mirror && !s.mirror);
+  if (!s.loaded) { text(E.posMain, s.reloading ? E.posMain.textContent : ''); text(E.posOf, s.reloading ? E.posOf.textContent : ''); }
+  else if (mirror && s.mirror) { text(E.posMain, 'Slide ' + (s.mirror.pos + 1)); text(E.posOf, ' of ' + s.mirror.total); }
+  else if (mirror) { text(E.posMain, 'Mirror mode'); text(E.posOf, ''); }
+  else if (hereHidden) { text(E.posMain, 'Hidden slide'); text(E.posOf, ''); }
+  else if (total) { text(E.posMain, 'Slide ' + (at + 1)); text(E.posOf, ' of ' + vis.length); }
+
+  // Audience: a call to action while closed, a status chip while open.
+  E.btnAudience.classList.toggle('is-live', s.audience);
+  E.btnAudience.classList.toggle('btn-primary', !s.audience);
+  E.btnAudience.classList.toggle('is-black', s.audience && s.black);
+  text(E.audLabel, s.audience ? (s.black ? 'Audience screen black' : 'Audience live') : 'Open audience window');
+  E.btnAudience.title = s.audience ? 'Show the audience window' : 'Open the audience window (⌥⌘P)';
+  E.btnAudienceClose.hidden = !s.audience;
+  setShown(E.blackVeil, s.black);
+
+  text(E.curLabel, mirror ? (s.mirror ? 'Mirror mode' : '') : (hereHidden ? 'Hidden · ' : '') + (cur.label || ''));
+  // Notes. While notes are being typed for the slide on screen, the panel is left alone.
+  const typingNotes = s.editing && document.activeElement === E.notes && E.notes.__d === here;
+  if (!typingNotes) {
+    const mn = mirror && s.mirror, empty = (stage && !cur.notes && !s.editing) || (mn && !mn.notes);
+    text(E.notes, mn ? (mn.notes || 'No notes') : mirror ? MIRROR_NOTE : (cur.notes || (empty ? 'No notes' : '')));
+    E.notes.__d = mirror ? undefined : here;
+    E.notes.classList.toggle('is-empty', !!empty);
+    E.notes.classList.toggle('is-info', mirror && !mn);
+  }
+  const notesFor = mirror ? (s.mirror ? 'm' + s.mirror.pos : -1) : here;
+  if (notesFor !== lastNotesFor) {
+    // A new slide: its notes start at the top, and fade in.
+    if (!typingNotes) {
+      E.notes.scrollTop = 0;
+      if (lastNotesFor !== -1 && (stage || s.mirror)) animate(E.notes, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: EASE_OUT });
+    }
+    lastNotesFor = notesFor === undefined ? -1 : notesFor;
   }
   E.notes.classList.toggle('is-editable', s.editing);
   E.notes.dataset.placeholder = s.editing ? 'Type notes for this slide' : '';
   E.notes.style.fontSize = s.notesSize + 'px';
-  E.main.style.gridTemplateColumns = 'minmax(0,1fr) 20px minmax(280px,' + (s.side * 100).toFixed(2) + '%)';
-  E.nextBox.style.width = s.nextScale >= 0.995 ? '100%' : (s.nextScale * 100).toFixed(2) + '%';
-  E.nextBox.style.display = s.nextScale > 0 ? '' : 'none';
-  text(E.btnNextToggle, s.nextScale > 0 ? 'Hide' : 'Show');
-  E.endCard.hidden = !(total > 0 && nextVisible(o, h, s.i) < 0);
-  E.editHint.hidden = !s.editing;
-  text(E.btnEdit, s.editing ? 'Done editing' : 'Edit text');
+  text(E.notesSize, s.notesSize + ' px');
+  E.btnSmaller.disabled = s.notesSize <= 12;
+  E.btnBigger.disabled = s.notesSize >= 72;
+  requestAnimationFrame(updateNotesMore);
 
-  E.pillOrder.hidden = !reordered;
-  E.pillEdits.hidden = !edited;
-  text(E.pillEdits, s.edited === 1 ? '1 text edit' : s.edited + ' text edits');
-  E.notice.hidden = !s.notice; text(E.notice, s.notice);
-  E.btnEarlier.style.opacity = s.i > 0 ? '1' : '.4';
-  E.btnLater.style.opacity = s.i < total - 1 ? '1' : '.4';
-  text(E.btnHide, hereHidden ? 'Unhide slide' : 'Hide slide');
-  E.btnResetOrder.hidden = !reordered;
-  E.btnResetText.hidden = !edited;
-  const dirty = (reordered || edited || hidChanged) && s.canSave;
-  E.btnSave.hidden = !dirty;
-  text(E.btnSave, isNative ? 'Save' : 'Download copy');
-  E.btnSaveCopy.hidden = !(dirty && isNative);
+  // Layout.
+  E.main.style.gridTemplateColumns = 'minmax(0,1fr) 20px minmax(280px,' + (s.side * 100).toFixed(2) + '%)';
+  E.colHandle.setAttribute('aria-valuenow', Math.round(s.side * 100));
+  // The CSS caps this on a short window so the notes keep their room.
+  E.nextBox.style.setProperty('--next-scale', s.nextScale >= 0.995 ? '1' : s.nextScale.toFixed(4));
+  E.nextBox.style.display = s.nextScale > 0 ? '' : 'none';
+  E.rowHandle.setAttribute('aria-valuenow', Math.round(s.nextScale * 100));
+  text(E.btnNextToggle, s.nextScale > 0 ? 'Hide' : 'Show');
+  E.btnNextToggle.setAttribute('aria-expanded', s.nextScale > 0 ? 'true' : 'false');
+  E.endCard.hidden = !(total > 0 && nextVisible(o, h, s.i) < 0);
+  E.stripHandle.setAttribute('aria-valuenow', s.stripOpen ? s.thumbW : 0);
+
+  // Editing.
+  E.editHint.hidden = !s.editing;
+  text(E.editHint, 'Click text on the slide or in Notes · Return keeps · Esc cancels' + (s.audience ? ' · the audience sees each change on Return' : ''));
+  text(E.editLabel, s.editing ? 'Done' : 'Edit text');
+  E.btnEdit.setAttribute('aria-pressed', s.editing ? 'true' : 'false');
+  E.btnEdit.title = s.editing ? 'Finish editing (⌘E)' : 'Edit text on this slide and its notes (⌘E)';
+
+  // Footer: count, arrange, unsaved changes.
+  E.foot.classList.toggle('is-collapsed', !s.stripOpen);
+  E.strip.hidden = !s.stripOpen;
+  E.btnStripShow.hidden = s.stripOpen || !stage;
+  const hc = vis.length < total ? total - vis.length : 0;
+  text(E.slideCount, stage ? total + (hc ? ' · ' + hc + ' hidden' : '') : '');
+  E.btnEarlier.disabled = !stage || s.i <= 0;
+  E.btnLater.disabled = !stage || s.i >= total - 1;
+  E.btnHide.disabled = !stage;
+  const hideHref = hereHidden ? '#i-eye' : '#i-eye-slash';
+  if (E.hideIco.getAttribute('href') !== hideHref) E.hideIco.setAttribute('href', hideHref);
+  const hideLabel = hereHidden ? 'Show slide' : 'Hide slide';
+  E.btnHide.setAttribute('aria-label', hideLabel); E.btnHide.title = hideLabel + ' (⇧⌘H)';
+  const dirty = stage && (reordered || edited || hid.n > 0);
+  setShown(E.changes, dirty);
+  if (dirty) {
+    const parts = [];
+    if (reordered) parts.push('New order');
+    if (hid.n) parts.push(hid.text);
+    if (edited) parts.push(plural(s.edited, 'text edit'));
+    text(E.changesText, parts.join(' · '));
+    E.changes.title = 'Not saved to the deck file yet. Presenter keeps these changes for this deck until you save or revert.';
+    E.btnSave.setAttribute('aria-disabled', s.canSave ? 'false' : 'true');
+    text(E.btnSave, isNative ? 'Save' : 'Download copy');
+    E.btnSave.title = !s.canSave ? 'This file can’t be written back. Your changes are kept in Presenter for this deck.'
+      : isNative ? 'Save into the deck file (⌘S) · the previous version goes to Backups' : 'Download a copy of the deck with your changes';
+    E.btnSaveCopy.hidden = !isNative || !s.canSave;
+    E.btnResetOrder.hidden = !reordered;
+    E.btnResetHidden.hidden = !hid.n;
+    E.btnResetText.hidden = !edited;
+    E.btnRevert.setAttribute('aria-haspopup', (reordered + edited + (hid.n > 0)) > 1 ? 'menu' : 'false');
+  }
+  setShown(E.revertMenu, s.revertMenu && dirty);
+  E.btnRevert.setAttribute('aria-expanded', s.revertMenu && dirty ? 'true' : 'false');
+  if (s.loaded || !s.reloading) postDirty(dirty);
   E.shield.hidden = !s.resizing;
   E.shield.style.cursor = s.resizing === 'col' ? 'col-resize' : 'row-resize';
 
-  E.drop.hidden = s.loaded && !s.drag;
+  // Welcome card, loading and errors.
+  setShown(E.drop, (!s.loaded && !s.reloading) || s.drag);
+  E.drop.classList.toggle('is-dragging', s.drag);
   E.dropCard.classList.toggle('is-drag', s.drag);
-  E.dropError.hidden = !s.error; text(E.dropError, s.error);
-  E.dropLoading.hidden = !s.loading; text(E.dropLoading, 'Opening ' + name + '…');
+  text(E.dropTitle, s.drag ? 'Drop to open' : 'Deck Presenter');
+  E.dropError.hidden = !s.error || s.drag; text(E.dropErrorText, s.error);
+  E.dropRetry.hidden = !s.error || s.drag;
+  E.btnRetry.hidden = !(s.errorRetry && lastOpen);
+  E.dropLoading.hidden = !s.loading || s.drag;
+  text(E.dropLoadingText, s.slow >= 5 ? 'Still opening… ' + s.slow + ' s' : 'Opening ' + (name || 'deck') + '…');
+  E.btnCancelOpen.hidden = !(s.slow >= 5);
+  E.dropActions.hidden = s.loading || !!s.error || s.drag;
+  E.dropHint.hidden = s.loading || !!s.error || s.drag;
+  E.dropText.hidden = s.drag;
+  setShown(E.help, s.help);
+  setShown(E.confirm, !!s.confirm);
   renderRecent();
   renderPicker();
   renderStrip();
@@ -1282,16 +2416,17 @@ function render() {
 
 let recentSig = '';
 function renderRecent() {
-  const list = S.loaded ? [] : S.recent;
+  const list = S.loaded || S.drag || S.loading ? [] : (S.recent || []).slice(0, 5);
   const sigNow = JSON.stringify(list);
   if (sigNow === recentSig) return;
   recentSig = sigNow;
   E.recent.hidden = !list.length;
   E.recent.textContent = '';
   if (!list.length) return;
-  const t = document.createElement('span'); t.className = 'eyebrow'; t.textContent = 'RECENT'; E.recent.appendChild(t);
+  const t = document.createElement('span'); t.className = 'eyebrow'; t.textContent = 'Recent'; E.recent.appendChild(t);
   list.forEach(r => {
     const b = document.createElement('button'); b.className = 'recent-item'; b.title = r.path;
+    b.innerHTML = svgUse(/\.zip$/i.test(r.path || '') || !/\.html?$/i.test(r.path || '') ? 'i-folder' : 'i-doc');
     const n = document.createElement('span'); n.className = 'recent-name'; n.textContent = r.name;
     const p = document.createElement('span'); p.className = 'recent-path'; p.textContent = r.display || r.path;
     b.append(n, p);
@@ -1299,74 +2434,166 @@ function renderRecent() {
     E.recent.appendChild(b);
   });
 }
+function recentKey(e) {
+  const rows = [...E.recent.querySelectorAll('.recent-item')]; if (!rows.length || E.recent.hidden) return;
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const at = rows.indexOf(document.activeElement);
+  rows[at < 0 ? 0 : clamp(at + (e.key === 'ArrowDown' ? 1 : -1), 0, rows.length - 1)].focus();
+}
 
 /* ── Events ─────────────────────────────────────────────────────────────────────────────── */
-const on = (node, type, fn) => node.addEventListener(type, fn);
+const on = (node, type, fn, opt) => node.addEventListener(type, fn, opt);
 on(E.btnOpen, 'click', browse);
 on(E.btnOpenFile, 'click', browse);
+on(E.btnChooseOther, 'click', browseNow);
+on(E.btnRetry, 'click', () => { if (lastOpen) openDeck(lastOpen); });
+on(E.btnCancelOpen, 'click', cancelOpen);
 on(E.file, 'change', e => openFile(e.target.files && e.target.files[0]));
-on(E.btnTimer, 'click', () => set({ running: !S.running }));
-on(E.btnTimerReset, 'click', () => set({ elapsed: 0, running: false }));
+on(E.btnTheme, 'click', cycleTheme);
+on(E.btnTimer, 'click', () => setRunning(!S.running));
+on(E.btnTimerReset, 'click', () => resetTimer(true));
 on(E.btnAudience, 'click', openAudience);
-on(E.btnAudienceClose, 'click', closeAudience);
+on(E.btnAudienceClose, 'click', askCloseAudience);
 on(E.btnPrev, 'click', () => advance(-1));
 on(E.btnNext, 'click', () => advance(1));
 on(E.btnReplay, 'click', replay);
 on(E.btnEdit, 'click', () => setEditing(!S.editing));
-on(E.colHandle, 'pointerdown', e => startResize('col', e));
-on(E.rowHandle, 'pointerdown', e => startResize('next', e));
+[['col', E.colHandle], ['next', E.rowHandle], ['strip', E.stripHandle]].forEach(([kind, el]) => {
+  on(el, 'pointerdown', e => startResize(kind, e));
+  on(el, 'dblclick', () => resetHandle(kind));
+  on(el, 'keydown', e => handleKey(kind, e));
+  on(el, 'blur', () => hideTip(0));
+});
 on(E.btnNextToggle, 'click', toggleNext);
-on(E.btnSmaller, 'click', () => setNotesSize(Math.max(14, S.notesSize - 2)));
-on(E.btnBigger, 'click', () => setNotesSize(Math.min(36, S.notesSize + 2)));
-on(E.btnEarlier, 'click', () => move(S.i, S.i - 1));
-on(E.btnLater, 'click', () => move(S.i, S.i + 1));
-on(E.btnHide, 'click', toggleHidden);
-on(E.btnResetOrder, 'click', resetOrder);
-on(E.btnResetText, 'click', resetText);
-on(E.btnSave, 'click', () => saveDeck('save'));
+on(E.btnSmaller, 'click', () => stepNotes(-1));
+on(E.btnBigger, 'click', () => stepNotes(1));
+on(E.notesSize, 'click', () => { setNotesSize(20); flashNotesTip(); });
+on(E.notes, 'scroll', updateNotesMore, { passive: true });
+on(E.notesMore, 'click', () => scrollNotes(1, true));
+// ⌘-scroll or pinch over the notes changes their size.
+on(E.notes, 'wheel', e => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  setNotesSize(S.notesSize * Math.exp(-e.deltaY * 0.01), true); flashNotesTip();
+}, { passive: false });
+let pinch0 = 0;
+on(E.notes, 'gesturestart', e => { e.preventDefault(); pinch0 = S.notesSize; });
+on(E.notes, 'gesturechange', e => { e.preventDefault(); if (pinch0) { setNotesSize(pinch0 * e.scale, true); flashNotesTip(); } });
+on(E.notes, 'gestureend', e => { e.preventDefault(); pinch0 = 0; });
+on(E.btnEarlier, 'click', () => moveAt(S.i, S.i - 1));
+on(E.btnLater, 'click', () => moveAt(S.i, S.i + 1));
+on(E.btnHide, 'click', () => toggleHidden());
+on(E.btnRevert, 'click', e => {
+  e.stopPropagation();
+  const reordered = S.order.some((v, k) => v !== k), hd = hiddenDiff(S.hidden).n > 0, ed = S.edited > 0;
+  if (reordered + hd + ed > 1) { set({ revertMenu: !S.revertMenu }); return; }
+  if (reordered) resetOrder(); else if (hd) restoreHiddenFromFile(); else if (ed) resetText();
+});
+on(E.btnResetOrder, 'click', () => { set({ revertMenu: false }); resetOrder(); });
+on(E.btnResetHidden, 'click', () => { set({ revertMenu: false }); restoreHiddenFromFile(); });
+on(E.btnResetText, 'click', () => { set({ revertMenu: false }); resetText(); });
+on(E.btnSave, 'click', () => {
+  if (!S.canSave) { toast('This deck can’t be saved from here', { kind: 'warn', sub: 'Its slides couldn’t be matched in its file. Your changes are kept in Presenter for this deck.' }); return; }
+  saveDeck('save');
+});
 on(E.btnSaveCopy, 'click', () => saveDeck('copy'));
 on(E.btnPointer, 'click', togglePointer);
 on(E.btnTarget, 'click', e => { e.stopPropagation(); set({ targetMenu: !S.targetMenu }); });
-on(document, 'click', e => { if (S.targetMenu && !E.targetMenu.contains(e.target)) set({ targetMenu: false }); });
+on(E.btnHelpHint, 'click', () => set({ help: true }));
+on(E.btnHelpClose, 'click', () => set({ help: false }));
+on(E.help, 'click', e => { if (e.target === E.help) set({ help: false }); });
+on(E.confirmOk, 'click', () => closeConfirm(true));
+on(E.confirmCancel, 'click', () => closeConfirm(false));
+on(E.confirm, 'click', e => { if (e.target === E.confirm) closeConfirm(false); });
+on(E.picker, 'click', e => { if (e.target === E.picker && S.loaded) set({ picker: null }); });
+on(E.pickerFilter, 'input', renderPicker);
+on(E.btnStripShow, 'click', toggleStrip);
+[E.targetMenu, E.revertMenu, E.thumbMenu].forEach(m => on(m, 'keydown', menuKeys));
+on(document, 'click', e => {
+  if (S.targetMenu && !E.targetMenu.contains(e.target)) set({ targetMenu: false });
+  if (S.revertMenu && !E.revertMenu.contains(e.target)) set({ revertMenu: false });
+  if (thumbMenuOpen() && !E.thumbMenu.contains(e.target)) closeThumbMenu();
+});
+on(document, 'contextmenu', e => { if (thumbMenuOpen() && !E.thumbMenu.contains(e.target) && !(e.target.closest && e.target.closest('.thumb'))) closeThumbMenu(); });
 on(E.btnSwitch, 'click', () => { if (S.folder) set({ picker: S.folder }); });
 on(E.btnPickerClose, 'click', () => set({ picker: null }));
 on(E.notes, 'blur', commitNotes);
-on(E.strip, 'dragover', e => {
-  if (dragFrom < 0) return;
-  e.preventDefault(); e.stopPropagation();
-  const r = E.strip.getBoundingClientRect(), zone = 96;
-  autoScroll(e.clientX < r.left + zone ? -12 : (e.clientX > r.right - zone ? 12 : 0));
-});
+on(E.strip, 'scroll', () => { updateStripFades(); if (thumbMenuOpen()) closeThumbMenu(); }, { passive: true });
+on(E.strip, 'dragstart', e => e.preventDefault());
+on(window, 'resize', () => { if (thumbWidth() !== shownThumbW) setThumbVars(); updateStripFades(); updateNotesMore(); });
+on(E.notes, 'input', updateNotesMore);
+// The notes panel changes size with the window, the column handle and the preview handle.
+if (window.ResizeObserver) new ResizeObserver(() => updateNotesMore()).observe(E.notesWrap);
+if (reduceMQ && reduceMQ.addEventListener) reduceMQ.addEventListener('change', () => { stripSig = ''; render(); });
+if (sysDark && sysDark.addEventListener) sysDark.addEventListener('change', () => renderThemeButton());
+// The footer's height places the toasts and the slide-number pill just above it.
+if (window.ResizeObserver) new ResizeObserver(() => E.app.style.setProperty('--foot-h', E.foot.offsetHeight + 'px')).observe(E.foot);
 // Buttons never keep focus, so Space and the arrow keys always drive the slides.
-on(document, 'mousedown', e => { if (e.target.closest && e.target.closest('button')) e.preventDefault(); });
+on(document, 'mousedown', e => { if (e.target.closest && e.target.closest('button') && !e.target.closest('.sheet')) e.preventDefault(); });
 on(window, 'keydown', key);
 
 // Dropping a deck file. In the Mac app the window itself handles drops (files, folders, zips).
 const isFileDrag = e => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));
-on(E.app, 'dragenter', e => { if (dragFrom >= 0 || !isFileDrag(e)) return; dragDepth++; if (!S.drag) set({ drag: true }); });
-on(E.app, 'dragleave', e => { if (dragFrom >= 0 || !isFileDrag(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) set({ drag: false }); });
-on(E.app, 'dragover', e => { if (dragFrom >= 0) { autoDx = 0; return; } if (isFileDrag(e)) e.preventDefault(); });
+on(E.app, 'dragenter', e => { if (!isFileDrag(e)) return; dragDepth++; if (!S.drag) set({ drag: true }); });
+on(E.app, 'dragleave', e => { if (!isFileDrag(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) set({ drag: false }); });
+on(E.app, 'dragover', e => { if (isFileDrag(e)) e.preventDefault(); });
 on(E.app, 'drop', e => {
-  if (dragFrom >= 0) { e.preventDefault(); endDrag(); return; }
   if (!isFileDrag(e)) return;
   e.preventDefault(); dragDepth = 0; set({ drag: false });
   const item = e.dataTransfer.items && e.dataTransfer.items[0];
   const entry = item && item.webkitGetAsEntry && item.webkitGetAsEntry();
-  if (entry && entry.isDirectory) { set({ error: 'Folders open in the Mac app. In a browser, choose a single-file deck.' }); return; }
-  openFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+  if (entry && entry.isDirectory) { presenterError('Folders open in the Mac app. In a browser, choose a single-file deck.'); return; }
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && audienceOpen() && S.loaded) {
+    confirmSheet({ title: 'Replace the deck on the audience screen?', body: '“' + f.name + '” will show in the audience window from its first slide.',
+      ok: 'Open deck', cancel: 'Keep presenting', onOk: () => openFile(f) });
+    return;
+  }
+  openFile(f);
 });
+// A failure while a deck is showing must not take the presenter away from it: say so in a toast.
+function presenterError(msg) {
+  msg = String(msg || '');
+  if (S.loaded && deck) { toast(msg || 'That could not be opened', { kind: 'error' }); return; }
+  set({ loading: false, reloading: false, loaded: false, error: msg, errorRetry: false });
+}
 
-setInterval(() => set({ now: new Date(), elapsed: S.running ? S.elapsed + 1 : S.elapsed }), 1000);
+// One tick a second: the clock, and the timer from wall-clock time.
+setInterval(() => { set({ now: new Date(), elapsed: timerNow() }); if (S.mode === 'mirror') refreshMirror(); }, 1000);
 
 E.dropText.textContent = isNative
-  ? 'Drag a deck here: an HTML file, a folder exported with its images and videos, or a .zip export. Everything stays on this Mac.'
-  : 'Drag a standalone deck HTML file here, or choose one. Everything stays on this computer. Folders with images and videos open in the Mac app.';
+  ? 'Present a deck made with Claude: an HTML file, a folder exported with its images and videos, or a .zip export. Everything stays on this Mac.'
+  : 'Present a standalone deck HTML file. Everything stays on this computer. Folders with images and videos open in the Mac app.';
+E.dropHint.textContent = isNative ? 'or drop a file, folder or .zip anywhere · ⌘O' : 'or drop an HTML file anywhere';
+
+// For the self-test: where the panels are, and whether any of them runs into another.
+function debugLayout() {
+  const r = el => { if (!el || !el.offsetParent) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), bottom: Math.round(b.bottom) }; };
+  const L = { viewport: innerWidth + 'x' + innerHeight, main: r(E.main), cur: r(E.curBox), controls: r(E.btnPrev && E.btnPrev.closest('.controls')),
+    next: r(E.nextBox), notesWrap: r(E.notesWrap), notes: r(E.notes), foot: r(E.foot), thumbW: shownThumbW,
+    notesSnap: E.notesWrap.classList.contains('is-snap'), notesMore: !E.notesMore.hidden,
+    notesVisibleLines: Math.floor((E.notes.clientHeight - NOTES_PAD) / notesLine()) };
+  const mainBottom = L.main ? L.main.bottom - 16 : 0, problems = [];
+  for (const k of ['cur', 'controls', 'next', 'notesWrap']) if (L[k] && mainBottom && L[k].bottom > mainBottom + 1) problems.push(k + ' runs past the main area');
+  if (L.notesWrap && L.notesWrap.h < 100) problems.push('notes are ' + L.notesWrap.h + ' px tall');
+  if (L.foot && L.main && L.foot.y < L.main.bottom - 1) problems.push('the footer overlaps the main area');
+  L.problems = problems;
+  return L;
+}
 
 /* ── API for the Mac app ────────────────────────────────────────────────────────────────── */
 window.Presenter = {
-  init(o) { mem = Object.assign({}, (o && o.store) || {}); restoreLayout(); if (o && o.recent) set({ recent: o.recent }); },
+  init(o) {
+    mem = Object.assign({}, (o && o.store) || {}); restoreLayout();
+    if (o && o.recent) set({ recent: o.recent });
+    if (o && o.appearance) applyTheme(o.appearance, o.resolved);
+  },
   loadDeck(d) { openDeck(d); },
-  error(msg) { set({ loading: false, loaded: false, error: String(msg || '') }); },
+  // A failure while presenting becomes a toast; the deck stays up and every key keeps working.
+  error(msg) { presenterError(msg); },
+  // View ▸ Appearance in the app: 'system' | 'light' | 'dark'.
+  setAppearance(v, resolved) { applyTheme(v, resolved); },
   setRecent(list) { set({ recent: Array.isArray(list) ? list : [] }); },
   dragHint(v) { set({ drag: !!v }); },
   saved,
@@ -1391,13 +2618,21 @@ window.Presenter = {
       case 'pointer': togglePointer(); break;
       case 'switch': if (S.folder) set({ picker: S.folder }); break;
       case 'length': setTarget(+arg || 0); break;
-      case 'timer': set({ running: !S.running }); break;
-      case 'resetTimer': set({ elapsed: 0, running: false }); break;
+      case 'timer': setRunning(!S.running); break;
+      case 'resetTimer': resetTimer(true); break;
       case 'replay': replay(); break;
-      case 'notesBigger': setNotesSize(Math.min(36, S.notesSize + 2)); break;
-      case 'notesSmaller': setNotesSize(Math.max(14, S.notesSize - 2)); break;
+      case 'notesBigger': stepNotes(1); break;
+      case 'notesSmaller': stepNotes(-1); break;
       case 'toggleNext': toggleNext(); break;
-      case 'resetLayout': set({ side: 0.37, nextScale: 1, notesSize: 20 }); rememberLayout(); break;
+      case 'toggleStrip': toggleStrip(); break;
+      case 'resetLayout':
+        glide(); set({ side: 0.37, notesSize: 20, thumbW: THUMB_W, stripOpen: true }); setThumbVars();
+        setNextScale(1, S.nextScale === 0); break;
+      case 'help': set({ help: !S.help }); break;
+      case 'undo': if (S.loaded && S.mode === 'stage') undo(); break;
+      case 'redo': if (S.loaded && S.mode === 'stage') redo(); break;
+      case 'theme': if (arg && typeof arg === 'object') applyTheme(arg.choice, arg.resolved); else applyTheme(arg); break;
+      case 'appearance': applyTheme(arg); break;
     }
   },
   // For the self-test: edits the first block of text on the current slide, and its notes,
@@ -1426,6 +2661,7 @@ window.Presenter = {
     const boxes = [...E.strip.querySelectorAll('.t-box')];
     return {
       loaded: S.loaded, loading: S.loading, error: S.error, mode: S.mode, name: S.fileName, slides: S.slides.length,
+      mirror: S.mode === 'mirror' ? S.mirror || null : undefined,
       position: S.i, deckIndex: S.order[S.i], curIndex: idx(cd), nextIndex: idx(nd), audience: audienceOpen(),
       audienceIndex: idx(ad), black: S.black, timerRunning: S.running, canSave: S.canSave,
       order: S.order.map(d => (S.slides[d] || {}).label),
@@ -1433,7 +2669,10 @@ window.Presenter = {
       thumbs: boxes.length, thumbsFilled: boxes.filter(b => b.shadowRoot && b.shadowRoot.querySelector('section')).length,
       curMedia: media(cd), audMedia: media(ad), nextMedia: media(nd),
       curImages: cd ? imgs([...cd.images]) : null, audImages: ad ? imgs([...ad.images]) : null,
-      thumbImages: imgs(boxes.flatMap(b => b.shadowRoot ? [...b.shadowRoot.querySelectorAll('img')] : []))
+      thumbImages: imgs(boxes.flatMap(b => b.shadowRoot ? [...b.shadowRoot.querySelectorAll('img')] : [])),
+      // Images (data: URIs included) still broken after their retries, and how many retries ran.
+      curBroken: brokenIn(cd), nextBroken: brokenIn(nd), audBroken: brokenIn(ad), imageRetries: imgRetries,
+      layout: debugLayout()
     };
   }
 };
@@ -1443,6 +2682,8 @@ if (isNative) {
   post({ cmd: 'ready' });
 } else {
   restoreLayout();
+  let pick = 'system'; try { pick = localStorage.getItem(THEME_KEY) || 'system'; } catch (e) {}
+  applyTheme(pick);
   // Development: /app/index.html?deck=<url>&name=<file name> opens a deck served next to the presenter.
   const q = new URLSearchParams(location.search), u = q.get('deck');
   if (u) {
@@ -1450,5 +2691,6 @@ if (isNative) {
     openDeck({ url, name: q.get('name') || decodeURIComponent(url.split('#')[0].split('/').pop()), id: q.get('id') || url });
   }
 }
+renderThemeButton();
 render();
 })();

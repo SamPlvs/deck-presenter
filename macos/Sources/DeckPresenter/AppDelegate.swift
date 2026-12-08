@@ -12,9 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
-            selfTest = SelfTest(args: Array(args[(i + 1)...]))
+            let t = SelfTest(args: Array(args[(i + 1)...]))
+            selfTest = t
             PresenterStore.volatile = [:]
             Recents.frozen = true
+            // A test run never changes the user's saved appearance or their Backups folder.
+            Theme.override = t.appearance ?? Theme.choice
+            DeckLibrary.backupsOverride = FileManager.default.temporaryDirectory
+                .appendingPathComponent("DeckPresenter-selftest-backups", isDirectory: true)
         }
         let p = main()
         if let t = selfTest {
@@ -45,6 +50,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// ⌘Q while the audience window is up would end the show without warning: ask first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard selfTest == nil, let p = presenter, p.hasAudience, !p.stopConfirmed, let w = p.window else { return .terminateNow }
+        if w.attachedSheet != nil { NSSound.beep(); return .terminateCancel }
+        DispatchQueue.main.async { p.confirmStop { stop in NSApp.reply(toApplicationShouldTerminate: stop) } }
+        return .terminateLater
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { main().window?.makeKeyAndOrderFront(nil) }
@@ -91,14 +104,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func notesSmaller(_ sender: Any?) { presenter?.command("notesSmaller") }
     @objc func resetLayout(_ sender: Any?) { presenter?.command("resetLayout") }
     @objc func toggleNext(_ sender: Any?) { presenter?.command("toggleNext") }
-    @objc func showHelp(_ sender: Any?) { presenter?.command("help") }
+    @objc func showHelp(_ sender: Any?) { main().showHelp() }
+
+    /// Edit ▸ Undo and Redo: the page's own history (moves, hides, resets) unless text is being
+    /// typed, when WebKit's typing undo runs as usual. Pages that do not report a history get
+    /// the standard behaviour.
+    @objc func undoAction(_ sender: Any?) {
+        if let p = pageUndo { p.command("undo") } else { NSApp.sendAction(Selector(("undo:")), to: nil, from: sender) }
+    }
+    @objc func redoAction(_ sender: Any?) {
+        if let p = pageUndo { p.command("redo") } else { NSApp.sendAction(Selector(("redo:")), to: nil, from: sender) }
+    }
+
+    /// The presenter, when Undo and Redo belong to its page rather than to typing.
+    private var pageUndo: PresenterWindowController? {
+        guard let p = presenter, let u = p.undoState, !u.typing, NSApp.keyWindow === p.window else { return nil }
+        return p
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let p = presenter
         let deck = p?.hasDeck ?? false
         switch item.action {
         case #selector(switchDeck): return p?.current?.folder.map { $0.items.count > 1 } ?? false
-        case #selector(saveDeck), #selector(saveDeckCopy), #selector(showInFinder), #selector(editText), #selector(hideSlide),
+        case #selector(saveDeck): return p?.canSave ?? false
+        case #selector(undoAction), #selector(redoAction):
+            let undo = item.action == #selector(undoAction)
+            if let u = pageUndo?.undoState {
+                let label = undo ? u.undoLabel : u.redoLabel
+                item.title = (undo ? "Undo" : "Redo") + (label.isEmpty ? "" : " " + label)
+                return undo ? u.canUndo : u.canRedo
+            }
+            // Typing: the window's undo manager, which WebKit fills, says what can be undone.
+            let um = NSApp.keyWindow?.undoManager
+            item.title = (undo ? um?.undoMenuItemTitle : um?.redoMenuItemTitle) ?? (undo ? "Undo" : "Redo")
+            return (undo ? um?.canUndo : um?.canRedo) ?? false
+        case #selector(saveDeckCopy), #selector(showInFinder), #selector(editText), #selector(hideSlide),
              #selector(nextSlide), #selector(previousSlide), #selector(firstSlide), #selector(lastSlide), #selector(replay),
              #selector(pointer):
             return deck
@@ -149,8 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         item(file, "Show Backups", #selector(showBackups(_:)), "")
 
         let edit = submenu(bar, "Edit")
-        item(edit, "Undo", Selector(("undo:")), "z")
-        item(edit, "Redo", Selector(("redo:")), "z", [.command, .shift])
+        item(edit, "Undo", #selector(undoAction(_:)), "z")
+        item(edit, "Redo", #selector(redoAction(_:)), "z", [.command, .shift])
         edit.addItem(.separator())
         item(edit, "Cut", #selector(NSText.cut(_:)), "x")
         item(edit, "Copy", #selector(NSText.copy(_:)), "c")
@@ -193,6 +234,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         view.addItem(withTitle: "Appearance", action: nil, keyEquivalent: "").submenu = look
         view.addItem(.separator())
         item(view, "Larger Notes", #selector(notesBigger(_:)), "+")
+        // ⌘+ needs Shift on most keyboards; this hidden twin makes plain ⌘= work too.
+        let bigger = item(view, "Larger Notes", #selector(notesBigger(_:)), "=")
+        bigger.isHidden = true
+        bigger.allowsKeyEquivalentWhenHidden = true
         item(view, "Smaller Notes", #selector(notesSmaller(_:)), "-")
         item(view, "Show or Hide Next Slide", #selector(toggleNext(_:)), "n", [.command, .option])
         item(view, "Reset Layout", #selector(resetLayout(_:)), "0")
