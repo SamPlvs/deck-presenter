@@ -22,8 +22,9 @@ final class PresenterWindowController: NSWindowController, NSWindowDelegate, WKN
     }
 
     /// What the page last said about its undo history (`undoState`). Nil until the page sends one.
+    /// `typing`: Edit mode is on. `field`: a form field (one in a slide, say) has keyboard focus.
     struct UndoState {
-        var canUndo = false, canRedo = false, undoLabel = "", redoLabel = "", typing = false
+        var canUndo = false, canRedo = false, undoLabel = "", redoLabel = "", typing = false, field = false
     }
     private(set) var undoState: UndoState?
     /// Whether the deck has changes not yet written into its file (`dirty`). Nil until the page says.
@@ -313,7 +314,7 @@ final class PresenterWindowController: NSWindowController, NSWindowDelegate, WKN
             func text(_ keys: String...) -> String { keys.lazy.compactMap { body[$0] as? String }.first ?? "" }
             undoState = UndoState(canUndo: body["canUndo"] as? Bool ?? false, canRedo: body["canRedo"] as? Bool ?? false,
                                   undoLabel: text("undo", "undoLabel", "label"), redoLabel: text("redo", "redoLabel"),
-                                  typing: body["typing"] as? Bool ?? false)
+                                  typing: body["typing"] as? Bool ?? false, field: body["field"] as? Bool ?? false)
         case "audienceOpening":
             AudienceWindowController.pendingPlacement = window?.screen
         case "focusAudience":

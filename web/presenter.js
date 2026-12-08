@@ -169,8 +169,12 @@ const presenterKey = e => undoKey(e) || (!e.metaKey && !e.ctrlKey && !e.altKey &
   navKey(e) || blackKey(e) || e.key === 'l' || e.key === 'L' || /^[0-9]$/.test(e.key) || e.key === '?' ||
   ((e.key === 'Enter' || e.key === 'Backspace') && !!S.jump) || e.key === 'Escape' ||
   e.key === 'ArrowUp' || e.key === 'ArrowDown'));
-// True while text is being typed somewhere in the presenter page itself.
+// Presentation clickers send Page Up / Page Down: they move the slides wherever focus is.
+const clickerKey = e => !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'PageDown' || e.key === 'PageUp');
+// True while text is being typed: in the presenter page, or in a form field inside a slide.
 const typingHere = t => !!(t && t.nodeType === 1 && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)));
+// A key's real target: a field inside a web component's shadow root, not the component itself.
+const typingKey = e => typingHere((e.composedPath && e.composedPath()[0]) || e.target);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
 const play = m => { try { const p = m.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
@@ -244,7 +248,13 @@ function navigate(fr, url, t) {
 let slowTimer = 0;
 function openDeck(d) {
   const t = ++token;
-  if (S.editing) { try { commitAll(); } catch (e) {} }
+  if (S.editing) {
+    // Saving in place reloads the deck, as does opening another: leave Edit mode properly first.
+    try { commitAll(); } catch (e) {}
+    E.notes.contentEditable = 'false'; E.notes.spellcheck = false;
+    if (document.activeElement === E.notes) E.notes.blur();
+    S.editing = false;
+  }
   // The same deck coming back right after an in-place save (or a crash) keeps its place.
   let resume = d.resume || null;
   if (!resume && resumeNext && resumeNext.id === (d.id || d.name || d.url) && Date.now() - resumeNext.at < 20000) resume = resumeNext;
@@ -436,6 +446,7 @@ function startMirror(t) {
     const cw = E.cur.contentWindow, cd = cw.document;
     cw.addEventListener('keydown', e => { mirrorKey(e, 'current'); refreshMirrorSoon(); }, true);
     cw.addEventListener('click', refreshMirrorSoon, true);
+    watchFieldFocus(cd);
     // Decks that keep their place in the URL (reveal, Marp, remark, impress, shower…) stay in step
     // even when the audience window was opened or reopened part-way through.
     cw.addEventListener('hashchange', () => {
@@ -484,6 +495,8 @@ function refreshMirrorSoon() { clearTimeout(mirrorSoon); mirrorSoon = setTimeout
 
 function mirrorKey(e, from) {
   if (forwarding || e.metaKey || e.ctrlKey || e.altKey) return;
+  // Keys typed into a form field in the deck stay there; only a clicker is passed on.
+  if (from !== 'presenter' && typingKey(e) && !clickerKey(e)) return;
   if (!navKey(e) && !['Enter', 'Backspace', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
   forwarding = true;
   try {
@@ -510,6 +523,8 @@ function hookPrimary(fr, st) {
   const win = fr.contentWindow, doc = fr.contentDocument;
   st.addEventListener('slidechange', e => { fromDeck(e); mediaSync('current'); });
   win.addEventListener('keydown', e => {
+    // Esc mid-drag cancels the drag, even with a field or a text block focused in the slide.
+    if (drag && e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); cancelDrag(); return; }
     if (S.editing) {
       // The deck's own shortcuts never see keys while editing.
       e.stopImmediatePropagation();
@@ -526,8 +541,14 @@ function hookPrimary(fr, st) {
       if (presenterKey(e)) { e.preventDefault(); key(e); }
       return;
     }
+    // A form field inside the slide (a calculator, a search box) keeps its typing; a clicker still moves.
+    if (typingKey(e)) {
+      if (clickerKey(e)) { e.stopImmediatePropagation(); e.preventDefault(); advance(e.key === 'PageDown' ? 1 : -1); }
+      return;
+    }
     if (presenterKey(e)) { e.stopImmediatePropagation(); e.preventDefault(); key(e); }
   }, true);
+  watchFieldFocus(doc);
   hookPointer(doc);
   ['keyup', 'keypress', 'click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(t =>
     win.addEventListener(t, e => { if (S.editing) e.stopImmediatePropagation(); }, true));
@@ -832,6 +853,15 @@ function hookAudienceKeys(w) {
   try {
     w.addEventListener('keydown', e => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // A form field on the audience screen keeps its typing; a clicker still moves.
+      if (typingKey(e)) {
+        if (clickerKey(e)) {
+          // Mirror mode: the audience deck moves itself and the presenter's copy is sent the key.
+          if (S.mode === 'mirror') { mirrorKey(e, 'audience'); return; }
+          e.stopImmediatePropagation(); e.preventDefault(); advance(e.key === 'PageDown' ? 1 : -1);
+        }
+        return;
+      }
       if (e.key === 'f' || e.key === 'F') { e.preventDefault(); e.stopImmediatePropagation(); toggleAudienceFullscreen(); return; }
       if (e.key === 'Escape') { if (isNative) { e.preventDefault(); post({ cmd: 'audienceExitFullscreen' }); } return; }
       if (blackKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); toggleBlack(); return; }
@@ -1178,6 +1208,8 @@ function restoreOrder(n) {
    block keeps WebKit's own undo. ──────────────────────────────────────────────────────── */
 let hist = [], fut = [];
 const clone = v => JSON.parse(JSON.stringify(v));
+// `edits`/`orig` on an entry with text: on the undo stack, the edits a Reset text removed (undo
+// puts them back); on the redo stack, the edits that undo put back (redo removes them again).
 function snapshot(label, withText) {
   return { label, withText: !!withText, order: S.order.slice(), hidden: Object.assign({}, S.hidden),
     edits: withText ? clone(edits) : null, orig: withText ? clone(orig) : null };
@@ -1190,23 +1222,46 @@ function restoreSnap(sn) {
   if (sn.order.join(',') !== S.order.join(',')) applyOrder(sn.order.slice());
   const a = Object.keys(S.hidden).filter(k => S.hidden[k]).sort().join(','), b = Object.keys(sn.hidden).filter(k => sn.hidden[k]).sort().join(',');
   if (a !== b) applyHidden(Object.assign({}, sn.hidden));
-  if (sn.withText) restoreText(sn.edits, sn.orig);
 }
 function undo() {
+  // Text still being typed (the toast's Undo leaves focus where it was) counts as an edit since.
+  if (S.editing) commitAll();
   const sn = hist.pop(); if (!sn) { note('Nothing to undo.', 'info'); return; }
-  fut.push(snapshot(sn.label, sn.withText));
-  restoreSnap(sn); postUndo();
+  const back = snapshot(sn.label, false);
+  restoreSnap(sn);
+  if (sn.withText) Object.assign(back, { withText: true }, putBackText(sn.edits, sn.orig));
+  fut.push(back); postUndo();
   toast('Undid ' + sn.label.toLowerCase(), { kind: 'info', ms: 2500 });
 }
 function redo() {
+  if (S.editing) commitAll();
   const sn = fut.pop(); if (!sn) return;
-  hist.push(snapshot(sn.label, sn.withText));
-  restoreSnap(sn); postUndo();
+  const back = snapshot(sn.label, false);
+  restoreSnap(sn);
+  if (sn.withText) Object.assign(back, { withText: true }, takeOutText(sn.edits, sn.orig));
+  hist.push(back); postUndo();
   toast('Redid ' + sn.label.toLowerCase(), { kind: 'info', ms: 2500 });
 }
+// `field`: a form field has focus (in a slide or here), so the app's Undo and Redo go to its typing.
+let lastField = false;
 function postUndo() {
   const h = hist[hist.length - 1], f = fut[fut.length - 1];
-  post({ cmd: 'undoState', canUndo: !!h, canRedo: !!f, undo: h ? h.label : '', redo: f ? f.label : '', typing: !!S.editing });
+  lastField = fieldFocused();
+  post({ cmd: 'undoState', canUndo: !!h, canRedo: !!f, undo: h ? h.label : '', redo: f ? f.label : '', typing: !!S.editing, field: lastField });
+}
+function fieldFocused() {
+  if (S.editing) return false;
+  let a = document.activeElement;
+  try {
+    if (a === E.cur) a = E.cur.contentDocument.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+  } catch (e) {}
+  return typingHere(a);
+}
+function watchFieldFocus(doc) {
+  const check = () => setTimeout(() => { if (fieldFocused() !== lastField) postUndo(); }, 0);
+  doc.addEventListener('focusin', check, true);
+  doc.addEventListener('focusout', check, true);
 }
 
 // Old entry point for messages; everything shows as a toast now.
@@ -1548,35 +1603,69 @@ function setEditing(on) {
   postUndo();
 }
 function resetText() {
+  // Text still being typed is an edit too (clicking Revert leaves focus where it was).
+  if (S.editing) commitAll();
   if (!countEdits()) return;
   record('Reset Text', true);
   resetTextNow();
   toast('Text reset to the file', { kind: 'info', undo: true });
 }
-// Undo of Reset text: puts every block and note back to the snapshot's text.
-function restoreText(snapEdits, snapOrig) {
-  const docs = allDocs(), slides = S.slides.slice();
-  const all = {};
-  for (const src of [edits, snapEdits]) for (const d of Object.keys(src || {})) for (const k of Object.keys(src[d])) (all[d] || (all[d] = {}))[k] = true;
-  const base = Object.assign({}, clone(snapOrig || {}));
-  for (const d of Object.keys(orig)) base[d] = Object.assign({}, orig[d], base[d] || {});
-  for (const d of Object.keys(all)) {
-    for (const k of Object.keys(all[d])) {
-      const want = snapEdits && snapEdits[d] && snapEdits[d][k] ? snapEdits[d][k].h : (base[d] || {})[k];
-      if (typeof want !== 'string') continue;
-      if (k === 'notes') {
-        slides[+d] = Object.assign({}, slides[+d], { notes: want });
-        docs.forEach(doc => { const sec = secsOf(doc)[+d]; if (sec) sec.setAttribute('data-speaker-notes', want); });
-        continue;
-      }
-      const t = (snapEdits && snapEdits[d] && snapEdits[d][k] || edits[d] && edits[d][k] || {}).t;
-      for (const doc of docs) { const el = find(doc, +d, k); if (el && (!t || el.tagName === t)) { setHtml(el, want); if (el.__pe) el.__pe.base = want; } }
-    }
-    invalidateThumb(+d);
+// Writes one block's (or one slide's notes) text into every view.
+function putText(d, k, h, t, docs, slides) {
+  if (k === 'notes') {
+    slides[+d] = Object.assign({}, slides[+d], { notes: h });
+    docs.forEach(doc => { const sec = secsOf(doc)[+d]; if (sec) sec.setAttribute('data-speaker-notes', h); });
+    return;
   }
-  edits = clone(snapEdits || {}); orig = base; rememberEdits();
+  for (const doc of docs) { const el = find(doc, +d, k); if (el && (!t || el.tagName === t)) { setHtml(el, h); if (el.__pe) el.__pe.base = h; } }
+}
+// render() leaves a notes panel being typed in alone: after undo, redo or Reset text (which commit
+// the typing first) the panel is given the notes they left, or blur would write the old text back.
+function refreshTypedNotes(slides) {
+  const d = E.notes.__d;
+  if (S.editing && document.activeElement === E.notes && slides[d] && slides[d] !== S.slides[d]) E.notes.textContent = slides[d].notes || '';
+}
+function textChanged(slides, touched) {
+  refreshTypedNotes(slides);
+  Object.keys(touched).forEach(d => invalidateThumb(+d));
+  rememberEdits();
   lastNotesFor = -1;
   set({ edited: countEdits(), slides });
+}
+// Undo of Reset text: puts back the edits the reset removed. A block or note edited since the
+// reset keeps its newer text. Returns what it put back, for redo.
+function putBackText(snapEdits, snapOrig) {
+  const docs = allDocs(), slides = S.slides.slice(), back = { edits: {}, orig: {} }, touched = {};
+  for (const d of Object.keys(snapEdits || {})) for (const k of Object.keys(snapEdits[d])) {
+    if (edits[d] && edits[d][k]) continue;
+    const e = snapEdits[d][k], file = ((snapOrig || {})[d] || {})[k];
+    if (!e || typeof e.h !== 'string' || typeof file !== 'string') continue;
+    putText(d, k, e.h, e.t === 'NOTES' ? null : e.t, docs, slides);
+    (edits[d] || (edits[d] = {}))[k] = { t: e.t, h: e.h };
+    (orig[d] || (orig[d] = {}))[k] = file;
+    (back.edits[d] || (back.edits[d] = {}))[k] = { t: e.t, h: e.h };
+    (back.orig[d] || (back.orig[d] = {}))[k] = file;
+    touched[d] = true;
+  }
+  textChanged(slides, touched);
+  return back;
+}
+// Redo of Reset text: takes those edits out again, back to the file's text, unless a block was
+// edited after the undo. Returns what it took out, for the next undo.
+function takeOutText(setEdits, setOrig) {
+  const docs = allDocs(), slides = S.slides.slice(), out = { edits: {}, orig: {} }, touched = {};
+  for (const d of Object.keys(setEdits || {})) for (const k of Object.keys(setEdits[d])) {
+    const cur = edits[d] && edits[d][k], e = setEdits[d][k], file = ((orig[d] || {})[k] !== undefined ? orig[d][k] : ((setOrig || {})[d] || {})[k]);
+    if (!cur || cur.h !== e.h || typeof file !== 'string') continue;
+    putText(d, k, file, e.t === 'NOTES' ? null : e.t, docs, slides);
+    delete edits[d][k]; if (!Object.keys(edits[d]).length) delete edits[d];
+    if (orig[d]) { delete orig[d][k]; if (!Object.keys(orig[d]).length) delete orig[d]; }
+    (out.edits[d] || (out.edits[d] = {}))[k] = { t: e.t, h: e.h };
+    (out.orig[d] || (out.orig[d] = {}))[k] = file;
+    touched[d] = true;
+  }
+  textChanged(slides, touched);
+  return out;
 }
 function resetTextNow() {
   const docs = allDocs(), slides = S.slides.slice();
@@ -1592,6 +1681,7 @@ function resetTextNow() {
     }
     invalidateThumb(+d);
   }
+  refreshTypedNotes(slides);
   edits = {}; orig = {}; rememberEdits();
   lastNotesFor = -1;
   set({ edited: 0, slides });
@@ -1897,7 +1987,22 @@ function makeThumb(d) {
   n.title = 'Click to show · drag to reorder · right-click for more';
   n.innerHTML = '<span class="t-caret"></span><span class="t-tag">' + svgUse('i-eye-slash') + '</span><span class="t-grip">' + svgUse('i-grip') +
     '</span><div class="t-box"></div><span class="t-cap"><span class="t-num"></span><span class="t-label"></span></span>';
-  n.addEventListener('click', () => { if (!swallowClick) go(+n.dataset.pos); });
+  n.addEventListener('click', () => {
+    if (swallowClick) return;
+    // Clicking shows the slide; a thumbnail focused earlier from the keyboard lets go, so the
+    // arrow keys, slide numbers and Shift + arrows act on the slide being shown.
+    const a = document.activeElement;
+    if (a && a !== n && E.strip.contains(a)) a.blur();
+    go(+n.dataset.pos);
+  });
+  // Focus comes only from the keyboard (Tab); a mouse press (left or right) must not leave a
+  // thumbnail focused. It still takes focus off a field or text block in the slide, so Esc
+  // reaches a drag and text being edited is kept.
+  n.addEventListener('mousedown', e => {
+    if (e.button !== 0 && e.button !== 2) return;
+    e.preventDefault();
+    try { const d = docOf(E.cur), a = d && d.activeElement; if (a && a !== d.body) a.blur(); } catch (err) {}
+  });
   n.addEventListener('pointerdown', e => thumbDown(e, n));
   n.addEventListener('contextmenu', e => { e.preventDefault(); if (!drag) openThumbMenu(+n.dataset.pos, e.clientX, e.clientY); });
   n.addEventListener('keydown', e => thumbKey(e, n));
@@ -1986,7 +2091,7 @@ function thumbKey(e, n) {
   const pos = +n.dataset.pos, k = e.key;
   if (e.metaKey || e.ctrlKey) return;
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
-  if (k === 'Enter') { stop(); go(pos); return; }
+  if (k === 'Enter') { if (S.jump) return; stop(); go(pos); return; } // a typed slide number goes first
   if ((k === 'ArrowLeft' || k === 'ArrowRight') && (e.altKey || e.shiftKey)) {
     stop();
     const dir = k === 'ArrowRight' ? 1 : -1;
@@ -2054,7 +2159,8 @@ function autoTick() {
   if (v) { const was = E.strip.scrollLeft; E.strip.scrollLeft = was + v; if (E.strip.scrollLeft !== was) updateDrag(); }
   g.raf = requestAnimationFrame(autoTick);
 }
-function endGesture() {
+// `held`: the gesture ends while the button is still down (Esc, or a deck being opened).
+function endGesture(held) {
   window.removeEventListener('pointermove', dragMove, true);
   window.removeEventListener('pointerup', dragUp, true);
   window.removeEventListener('pointercancel', dragCancelEv, true);
@@ -2062,7 +2168,20 @@ function endGesture() {
   if (g && g.raf) cancelAnimationFrame(g.raf);
   document.documentElement.classList.remove('is-reordering');
   if (g && g.nodes) g.nodes.forEach(m => m.classList.remove('caret-l', 'caret-r'));
-  setTimeout(() => { swallowClick = false; }, 0);
+  if (g && g.lifted && !held) { try { g.n.releasePointerCapture(g.id); } catch (err) {} }
+  if (held && g && g.lifted) {
+    // The click that follows the release would show the slide the drag was cancelled on. The
+    // thumbnail keeps the pointer until then, so the release comes here and its click is
+    // swallowed; if the release is lost anyway (a new deck replaced the strip), the next
+    // press starts afresh.
+    const types = ['pointerup', 'pointercancel', 'pointerdown'];
+    const done = ev => {
+      if (ev.pointerId !== g.id) return;
+      types.forEach(t => window.removeEventListener(t, done, true));
+      if (ev.type === 'pointerdown') swallowClick = false; else setTimeout(() => { swallowClick = false; }, 0);
+    };
+    types.forEach(t => window.addEventListener(t, done, true));
+  } else setTimeout(() => { swallowClick = false; }, 0);
   return g;
 }
 function dragUp(e) {
@@ -2085,8 +2204,8 @@ function springBack(g) {
   n.style.transform = '';
   setTimeout(() => { n.style.transition = ''; n.classList.remove('is-settling'); }, 340);
 }
-function cancelDrag() { const g = endGesture(); if (g && g.lifted) springBack(g); }
-function dragCancelEv(e) { if (drag && e.pointerId === drag.id) cancelDrag(); }
+function cancelDrag(held = true) { const g = endGesture(held); if (g && g.lifted) springBack(g); }
+function dragCancelEv(e) { if (drag && e.pointerId === drag.id) cancelDrag(false); }
 
 /* Right-click on a thumbnail: act on that slide without showing it to the audience. */
 function thumbMenuOpen() { return !E.thumbMenu.hidden && !E.thumbMenu.__leave; }
@@ -2532,6 +2651,7 @@ if (window.ResizeObserver) new ResizeObserver(() => E.app.style.setProperty('--f
 // Buttons never keep focus, so Space and the arrow keys always drive the slides.
 on(document, 'mousedown', e => { if (e.target.closest && e.target.closest('button') && !e.target.closest('.sheet')) e.preventDefault(); });
 on(window, 'keydown', key);
+watchFieldFocus(document);
 
 // Dropping a deck file. In the Mac app the window itself handles drops (files, folders, zips).
 const isFileDrag = e => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));

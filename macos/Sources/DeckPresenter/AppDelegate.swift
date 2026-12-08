@@ -107,8 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func showHelp(_ sender: Any?) { main().showHelp() }
 
     /// Edit ▸ Undo and Redo: the page's own history (moves, hides, resets) unless text is being
-    /// typed, when WebKit's typing undo runs as usual. Pages that do not report a history get
-    /// the standard behaviour.
+    /// typed (Edit mode, or a form field in a slide), when WebKit's typing undo runs as usual.
+    /// Pages that do not report a history get the standard behaviour.
     @objc func undoAction(_ sender: Any?) {
         if let p = pageUndo { p.command("undo") } else { NSApp.sendAction(Selector(("undo:")), to: nil, from: sender) }
     }
@@ -118,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The presenter, when Undo and Redo belong to its page rather than to typing.
     private var pageUndo: PresenterWindowController? {
-        guard let p = presenter, let u = p.undoState, !u.typing, NSApp.keyWindow === p.window else { return nil }
+        guard let p = presenter, let u = p.undoState, !u.typing, !u.field, NSApp.keyWindow === p.window else { return nil }
         return p
     }
 
